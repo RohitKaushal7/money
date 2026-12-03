@@ -352,3 +352,20 @@ describe("helpers", () => {
 		expect(formatAmount(1500, "INR")).toContain("1,500");
 	});
 });
+
+describe("hasScheduledReminder with only an end date", () => {
+	test("an undated expense with a future end date is scheduled", () => {
+		expect(
+			hasScheduledReminder(
+				exp({ startDate: undefined, endDate: "2026-12-20" }),
+				"2026-12-04",
+			),
+		).toBe(true);
+		expect(
+			hasScheduledReminder(
+				exp({ startDate: undefined, endDate: "2026-11-20" }),
+				"2026-12-04",
+			),
+		).toBe(false);
+	});
+});

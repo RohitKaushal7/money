@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { haptics } from "@/lib/haptics";
 import { closeLock, openLock, useLockState } from "@/lib/lock";
+import { forgetThisDevicePushOnServer } from "@/lib/push";
 import { client, queryClient } from "@/utils/orpc";
 
 export const LOCK_HOTKEY = "Shift+L";
@@ -111,6 +112,7 @@ function LockScreen() {
 				onChange={onChange}
 				onForgot={async () => {
 					queryClient.clear();
+					await forgetThisDevicePushOnServer();
 					await authClient.signOut();
 					navigate({ to: "/login" });
 				}}
@@ -182,6 +184,7 @@ function LockScreen() {
 				className="text-muted-foreground text-xs underline underline-offset-4 hover:text-foreground"
 				onClick={async () => {
 					queryClient.clear();
+					await forgetThisDevicePushOnServer();
 					await authClient.signOut();
 					navigate({ to: "/login" });
 				}}

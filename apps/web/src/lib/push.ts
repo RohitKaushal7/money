@@ -56,8 +56,10 @@ export async function readyRegistration(
 	}
 }
 
-export async function currentSubscription(): Promise<PushSubscription | null> {
-	const reg = await readyRegistration();
+export async function currentSubscription(
+	timeoutMs?: number,
+): Promise<PushSubscription | null> {
+	const reg = await readyRegistration(timeoutMs);
 	return reg ? reg.pushManager.getSubscription() : null;
 }
 
@@ -88,4 +90,43 @@ export function deviceLabel(ua: string): string {
 	if (/Windows/.test(ua)) return "Windows";
 	if (/Linux|X11/.test(ua)) return "Linux";
 	return "Browser";
+}
+
+/**
+ * Detach this browser from push before signing out, so the next person on it (or nobody) doesn't keep
+ * receiving the signed-out user's reminders. Strictly best-effort: every step swallows its own failure
+ * (a locked session, no network, no service worker) and the whole thing is time-boxed, so it can never
+ * block or break the sign-out that follows.
+ */
+export async function forgetThisDevicePush(
+	unsubscribeOnServer: (endpoint: string) => Promise<unknown>,
+	getSubscription: () => Promise<{
+		endpoint: string;
+		unsubscribe: () => Promise<unknown>;
+	} | null> = () => currentSubscription(1500),
+	timeoutMs = 4000,
+): Promise<void> {
+	const work = (async () => {
+		const sub = await getSubscription().catch(() => null);
+		if (!sub) return;
+		await unsubscribeOnServer(sub.endpoint).catch(() => {});
+		await sub.unsubscribe().catch(() => {});
+	})();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const limit = new Promise<void>((resolve) => {
+		timer = setTimeout(resolve, timeoutMs);
+	});
+	try {
+		await Promise.race([work, limit]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** `forgetThisDevicePush` wired to the real server client. */
+export async function forgetThisDevicePushOnServer(): Promise<void> {
+	const { client } = await import("@/utils/orpc");
+	await forgetThisDevicePush((endpoint) =>
+		client.notifications.unsubscribe({ endpoint }),
+	);
 }

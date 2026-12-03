@@ -84,7 +84,6 @@ self.addEventListener("push", (event) => {
 			tag: payload.tag,
 			data: { url: payload.url },
 			icon: "/pwa-192x192.png",
-			badge: "/pwa-64x64.png",
 		}),
 	);
 });
@@ -107,8 +106,13 @@ self.addEventListener("notificationclick", (event) => {
 			if (existing) {
 				try {
 					await existing.focus();
-					// navigate() rejects for windows this worker doesn't control, and may resolve null.
-					if (await existing.navigate(target)) return;
+					// Tell the open app to route in place: navigate() would reload it, costing the PIN
+					// re-entry and any unsaved state. The app ignores anything that isn't a same-origin path.
+					existing.postMessage({
+						type: "navigate",
+						url: target.slice(self.location.origin.length) || "/",
+					});
+					return;
 				} catch {
 					// fall through to openWindow
 				}

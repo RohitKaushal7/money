@@ -184,6 +184,7 @@ export function unscheduled(
 				e.remind !== false &&
 				e.amount > 0 &&
 				!e.startDate &&
+				!e.endDate &&
 				!hasScheduledReminder(e, today),
 		)
 		.map((e) => ({ id: e.id, name: e.name }));

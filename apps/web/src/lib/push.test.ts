@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
 	deviceLabel,
+	forgetThisDevicePush,
 	pushSupport,
 	readyRegistration,
 	urlBase64ToUint8Array,
@@ -145,5 +146,53 @@ describe("readyRegistration", () => {
 			configurable: true,
 		});
 		expect(await readyRegistration(20)).toBe(reg as never);
+	});
+});
+
+describe("forgetThisDevicePush", () => {
+	const mk = (o: { serverFails?: boolean } = {}) => {
+		const calls: string[] = [];
+		const sub = {
+			endpoint: "https://push.example/x",
+			unsubscribe: async () => {
+				calls.push("browser");
+			},
+		};
+		const server = async (ep: string) => {
+			calls.push(`server:${ep}`);
+			if (o.serverFails) throw new Error("LOCKED");
+		};
+		return { calls, sub, server };
+	};
+	test("unsubscribes on the server then in the browser", async () => {
+		const { calls, sub, server } = mk();
+		await forgetThisDevicePush(server, async () => sub);
+		expect(calls).toEqual(["server:https://push.example/x", "browser"]);
+	});
+	test("a failing server call still unsubscribes in the browser", async () => {
+		const { calls, sub, server } = mk({ serverFails: true });
+		await forgetThisDevicePush(server, async () => sub);
+		expect(calls).toEqual(["server:https://push.example/x", "browser"]);
+	});
+	test("no subscription means no calls", async () => {
+		const { calls, server } = mk();
+		await forgetThisDevicePush(server, async () => null);
+		expect(calls).toEqual([]);
+	});
+	test("a throwing lookup does not throw", async () => {
+		const { server } = mk();
+		await forgetThisDevicePush(server, async () => {
+			throw new Error("no sw");
+		});
+	});
+	test("a hanging server call is time-boxed", async () => {
+		const { sub } = mk();
+		const t = Date.now();
+		await forgetThisDevicePush(
+			() => new Promise(() => {}),
+			async () => sub,
+			50,
+		);
+		expect(Date.now() - t).toBeLessThan(1000);
 	});
 });

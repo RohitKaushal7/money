@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { redirect } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth-client";
+import { forgetThisDevicePushOnServer } from "@/lib/push";
 
 const SESSION_KEY = ["auth", "session"] as const;
 
@@ -30,6 +31,7 @@ export async function requireSession(queryClient: QueryClient) {
  * see the previous user's figures until each query refetched.
  */
 export async function signOutAndClear(queryClient: QueryClient) {
+	await forgetThisDevicePushOnServer();
 	await authClient.signOut();
 	queryClient.clear();
 }

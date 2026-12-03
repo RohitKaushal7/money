@@ -167,9 +167,11 @@ export function hasScheduledReminder(
 	exp: RecurringExpense,
 	today: string,
 ): boolean {
-	return (
-		exp.remind !== false && exp.amount > 0 && nextPayment(exp, today) != null
-	);
+	if (exp.remind === false || !(exp.amount > 0)) return false;
+	if (nextPayment(exp, today) != null) return true;
+	// an end date alone still drives the "ending" reminder
+	const end = toISODate(exp.endDate);
+	return end != null && end >= today;
 }
 
 export function computeReminders(

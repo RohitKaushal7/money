@@ -1876,6 +1876,7 @@ function ExpenseForm({
 		toISODate(initial?.endDate) ?? "",
 	);
 	const [remind, setRemind] = useState(initial?.remind ?? true);
+	const hasDate = !!(start || end);
 
 	function submit(e: FormEvent) {
 		e.preventDefault();
@@ -1980,17 +1981,17 @@ function ExpenseForm({
 				<DateInput value={end} onChange={setEnd} min={start || undefined} />
 			</Field>
 		),
-		// A reminder needs a date to count down to, so without a start date the toggle is shown but inert.
+		// A reminder needs a date to count down to (a start date for charges, an end date for the ending notice), so with neither the toggle is shown but inert.
 		remind: (
 			<Field key="remind" label="Reminder">
 				<button
 					type="button"
 					onClick={() => setRemind(!remind)}
-					aria-pressed={remind && !!start}
-					disabled={!start}
+					aria-pressed={remind && hasDate}
+					disabled={!hasDate}
 					className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-left text-sm transition-colors hover:bg-secondary/40 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
 					style={
-						remind && start
+						remind && hasDate
 							? {
 									color: OUT,
 									background: tint(OUT, 10),
@@ -1999,16 +2000,16 @@ function ExpenseForm({
 							: undefined
 					}
 				>
-					{remind && start ? (
+					{remind && hasDate ? (
 						<Bell className="size-4 shrink-0" />
 					) : (
 						<BellOff className="size-4 shrink-0" />
 					)}
 					<span className="min-w-0">Remind me before this charges</span>
 				</button>
-				{!start && (
+				{!hasDate && (
 					<span className="text-muted-foreground text-xs">
-						Add a start date to get reminders
+						Add a start or end date to get reminders
 					</span>
 				)}
 			</Field>
