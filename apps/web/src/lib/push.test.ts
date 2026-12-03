@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { deviceLabel, pushSupport, urlBase64ToUint8Array } from "./push";
+import {
+	deviceLabel,
+	pushSupport,
+	readyRegistration,
+	urlBase64ToUint8Array,
+} from "./push";
 
 describe("urlBase64ToUint8Array", () => {
 	test("decodes a url-safe base64 string without padding", () => {
@@ -114,5 +119,31 @@ describe("pushSupport", () => {
 	test("no serviceWorker is unsupported", () => {
 		stub({ ua: MAC, sw: false });
 		expect(pushSupport()).toBe("unsupported");
+	});
+});
+
+describe("readyRegistration", () => {
+	const g = globalThis as unknown as { navigator?: unknown };
+	const orig = g.navigator;
+	afterEach(() => {
+		Object.defineProperty(globalThis, "navigator", {
+			value: orig,
+			configurable: true,
+		});
+	});
+	test("resolves null when ready never settles", async () => {
+		Object.defineProperty(globalThis, "navigator", {
+			value: { serviceWorker: { ready: new Promise(() => {}) } },
+			configurable: true,
+		});
+		expect(await readyRegistration(20)).toBeNull();
+	});
+	test("resolves the registration when ready settles", async () => {
+		const reg = { id: 1 };
+		Object.defineProperty(globalThis, "navigator", {
+			value: { serviceWorker: { ready: Promise.resolve(reg) } },
+			configurable: true,
+		});
+		expect(await readyRegistration(20)).toBe(reg as never);
 	});
 });

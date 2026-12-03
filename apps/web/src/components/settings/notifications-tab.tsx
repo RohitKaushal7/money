@@ -42,26 +42,39 @@ function useInvalidate() {
 	return () => qc.invalidateQueries({ queryKey: orpc.notifications.key() });
 }
 
+const THIS_DEVICE_KEY = ["push", "this-device"] as const;
+
+/** This browser's push endpoint (null when it has none). The one source for both device sections. */
+function useThisDeviceEndpoint() {
+	const qc = useQueryClient();
+	const q = useQuery({
+		queryKey: THIS_DEVICE_KEY,
+		queryFn: async () => (await currentSubscription())?.endpoint ?? null,
+		staleTime: Number.POSITIVE_INFINITY,
+	});
+	return {
+		endpoint: q.data ?? null,
+		loading: q.isLoading,
+		refresh: () => qc.invalidateQueries({ queryKey: THIS_DEVICE_KEY }),
+	};
+}
+
 function ThisDevice() {
 	const invalidate = useInvalidate();
 	const vapid = useQuery(orpc.notifications.vapidPublicKey.queryOptions());
 	const devices = useQuery(orpc.notifications.devices.queryOptions());
 	const [support, setSupport] = useState<PushSupport>(() => pushSupport());
-	const [endpoint, setEndpoint] = useState<string | null>(null);
+	const {
+		endpoint,
+		loading,
+		refresh: refreshEndpoint,
+	} = useThisDeviceEndpoint();
 	const [busy, setBusy] = useState(false);
 
 	const refresh = async () => {
 		setSupport(pushSupport());
-		try {
-			setEndpoint((await currentSubscription())?.endpoint ?? null);
-		} catch {
-			setEndpoint(null);
-		}
+		await refreshEndpoint();
 	};
-	// biome-ignore lint/correctness/useExhaustiveDependencies: refresh only reads browser state
-	useEffect(() => {
-		refresh();
-	}, []);
 
 	const subscribe = useMutation(orpc.notifications.subscribe.mutationOptions());
 	const unsubscribe = useMutation(
@@ -111,17 +124,20 @@ function ThisDevice() {
 		setBusy(true);
 		try {
 			const sub = await currentSubscription().catch(() => null);
-			if (sub) {
-				const ep = sub.endpoint;
-				try {
-					await sub.unsubscribe();
-				} catch {
-					// Still tell the server, or it keeps pushing to a device that stopped listening.
-				}
-				await unsubscribe.mutateAsync({ endpoint: ep });
-				toast.success("Notifications are off for this device.");
-				invalidate();
+			// Prefer the browser's endpoint; fall back to the one the server lists for this device.
+			const ep = sub?.endpoint ?? endpoint;
+			if (!ep) {
+				toast.info("Nothing to turn off on this device.");
+				return;
 			}
+			try {
+				await sub?.unsubscribe();
+			} catch {
+				// Still tell the server, or it keeps pushing to a device that stopped listening.
+			}
+			await unsubscribe.mutateAsync({ endpoint: ep });
+			toast.success("Notifications are off for this device.");
+			invalidate();
 		} catch (e) {
 			toast.error((e as Error).message);
 		} finally {
@@ -152,7 +168,7 @@ function ThisDevice() {
 
 	let state: string;
 	let hint: string | undefined;
-	if (vapid.isLoading || devices.isLoading) state = "Checking…";
+	if (vapid.isLoading || devices.isLoading || loading) state = "Checking…";
 	else if (key == null) state = "Push isn't available on this server";
 	else if (support === "ios-not-installed") {
 		state = "Not installed";
@@ -214,19 +230,14 @@ function ThisDevice() {
 function OtherDevices() {
 	const invalidate = useInvalidate();
 	const devices = useQuery(orpc.notifications.devices.queryOptions());
-	const [mine, setMine] = useState<string | null>(null);
-	useEffect(() => {
-		currentSubscription()
-			.then((s) => setMine(s?.endpoint ?? null))
-			.catch(() => setMine(null));
-	}, []);
+	const { endpoint: mine, loading } = useThisDeviceEndpoint();
 	const remove = useMutation({
 		...orpc.notifications.unsubscribe.mutationOptions(),
 		onSuccess: invalidate,
 		onError: (e: Error) => toast.error(e.message),
 	});
 	const others = (devices.data ?? []).filter((d) => d.endpoint !== mine);
-	if (others.length === 0) return null;
+	if (loading || others.length === 0) return null;
 
 	return (
 		<Section title="Other devices">
@@ -365,10 +376,15 @@ function DaysField({
 	const commit = async () => {
 		const t = draft.trim();
 		if (t === shown) return;
-		const days = t === "" ? null : Number(t);
-		if (days != null && !Number.isInteger(days)) {
-			toast.error("Enter a whole number of days.");
+		let days: number | null = t === "" ? null : Number(t);
+		if (days != null && (!Number.isInteger(days) || days < 0 || days > 365)) {
+			toast.error("Enter a whole number from 0 to 365");
 			setDraft(shown);
+			return;
+		}
+		if (days === defaultDays) days = null; // the default is stored as "no override"
+		if (days === null && isDefault) {
+			setDraft("");
 			return;
 		}
 		try {
@@ -391,7 +407,7 @@ function DaysField({
 				disabled={disabled}
 				value={draft}
 				placeholder={String(defaultDays)}
-				onChange={(e) => setDraft(e.target.value.replace(/[^\d-]/g, ""))}
+				onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
 				onBlur={commit}
 				onKeyDown={(e) => {
 					if (e.key === "Enter") e.currentTarget.blur();

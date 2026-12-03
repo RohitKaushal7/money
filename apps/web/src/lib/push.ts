@@ -39,10 +39,26 @@ export function urlBase64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
 	return out;
 }
 
+/** `serviceWorker.ready` never settles when no worker is registered, so give up after a while. */
+export async function readyRegistration(
+	timeoutMs = 5000,
+): Promise<ServiceWorkerRegistration | null> {
+	if (typeof navigator === "undefined" || !("serviceWorker" in navigator))
+		return null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), timeoutMs);
+	});
+	try {
+		return await Promise.race([navigator.serviceWorker.ready, timeout]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export async function currentSubscription(): Promise<PushSubscription | null> {
-	if (!("serviceWorker" in navigator)) return null;
-	const reg = await navigator.serviceWorker.ready;
-	return reg.pushManager.getSubscription();
+	const reg = await readyRegistration();
+	return reg ? reg.pushManager.getSubscription() : null;
 }
 
 /** Ask permission and subscribe this device. Throws if permission is refused. */
@@ -52,7 +68,9 @@ export async function enablePushOnThisDevice(
 	const permission = await Notification.requestPermission();
 	if (permission !== "granted")
 		throw new Error("Notification permission denied");
-	const reg = await navigator.serviceWorker.ready;
+	const reg = await readyRegistration();
+	if (!reg)
+		throw new Error("No service worker is running, so push is unavailable");
 	const sub =
 		(await reg.pushManager.getSubscription()) ??
 		(await reg.pushManager.subscribe({
