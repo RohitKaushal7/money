@@ -41,6 +41,7 @@ import {
 	type ReactNode,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { ArmedDelete } from "@/components/armed-delete";
@@ -218,6 +219,22 @@ function dayNum(iso?: string): number | null {
 	return Number.isNaN(t) ? null : Math.floor(t / 86_400_000);
 }
 
+/**
+ * The id whose editor is open, seeded from a deep link's `openId` (now or when it arrives later). Every way
+ * out goes through `closeEditor`, which also tells the page to drop the link's search param.
+ */
+function useDeepLinkEditor(openId: string | undefined, onClosed: () => void) {
+	const [editing, setEditing] = useState<string | null>(openId ?? null);
+	useEffect(() => {
+		if (openId) setEditing(openId);
+	}, [openId]);
+	const closeEditor = () => {
+		setEditing(null);
+		onClosed();
+	};
+	return [editing, setEditing, closeEditor] as const;
+}
+
 function PlanPage() {
 	const qc = useQueryClient();
 	const invalidate = () => qc.invalidateQueries();
@@ -271,9 +288,28 @@ function PlanPage() {
 	const totalIn = rollups.reduce((s, r) => s + r.monthly, 0);
 	const totalOut = recs.reduce((s, e) => s + monthlyInr(e), 0);
 	// A holding opens from its rollup row; one only in the maturity banner (matured) opens from there.
-	const holdingInRollup =
-		holding != null &&
-		rollups.some((r) => r.members.some((m) => m.id === holding));
+	// Decided once, only when both queries the answer depends on have landed, and then kept for this link —
+	// otherwise investments arriving first would open the banner's editor and the rollup's would follow.
+	const holdingOwner = useRef<{
+		id: string;
+		owner: "incoming" | "banner";
+	} | null>(null);
+	if (holding == null) holdingOwner.current = null;
+	else if (
+		holdingFound &&
+		wealth.data != null &&
+		holdingOwner.current?.id !== holding
+	) {
+		holdingOwner.current = {
+			id: holding,
+			owner: rollups.some((r) => r.members.some((m) => m.id === holding))
+				? "incoming"
+				: "banner",
+		};
+	}
+	const latched = holdingOwner.current;
+	const owner =
+		latched != null && latched.id === holding ? latched.owner : null;
 
 	return (
 		<main className="h-full overflow-y-auto">
@@ -306,7 +342,7 @@ function PlanPage() {
 				<MaturityAlerts
 					collapsible={!desktop}
 					onDone={invalidate}
-					openId={holdingFound && !holdingInRollup ? holding : undefined}
+					openId={owner === "banner" ? holding : undefined}
 					onClosed={clearLink}
 				/>
 
@@ -327,7 +363,7 @@ function PlanPage() {
 							total={totalIn}
 							desktop={desktop}
 							onDone={invalidate}
-							openId={holdingInRollup ? holding : undefined}
+							openId={owner === "incoming" ? holding : undefined}
 							onClosed={clearLink}
 						/>
 					)}
@@ -338,7 +374,7 @@ function PlanPage() {
 							total={totalOut}
 							desktop={desktop}
 							onDone={invalidate}
-							openId={expense}
+							openId={expenseFound ? expense : undefined}
 							onClosed={clearLink}
 						/>
 					)}
@@ -659,15 +695,10 @@ function MaturityAlerts({
 }) {
 	const money = useMoney();
 	const invs = useQuery(orpc.plan.investments.queryOptions());
-	const [editing, setEditing] = useState<string | null>(openId ?? null);
-	useEffect(() => {
-		if (openId) setEditing(openId);
-	}, [openId]);
-	// every way out of the editor also drops a deep link's search param
-	const closeEditor = () => {
-		setEditing(null);
-		onClosed();
-	};
+	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
+		openId,
+		onClosed,
+	);
 	const [open, setOpen] = useState(false);
 	const update = useMutation({
 		...orpc.plan.updateInvestment.mutationOptions(),
@@ -910,15 +941,10 @@ function IncomingColumn({
 	openId?: string;
 	onClosed: () => void;
 }) {
-	const [editing, setEditing] = useState<string | null>(openId ?? null);
-	useEffect(() => {
-		if (openId) setEditing(openId);
-	}, [openId]);
-	// every way out of the editor also drops a deep link's search param
-	const closeEditor = () => {
-		setEditing(null);
-		onClosed();
-	};
+	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
+		openId,
+		onClosed,
+	);
 	const [adding, setAdding] = useState(false);
 	const add = useMutation({
 		...orpc.plan.addInvestment.mutationOptions(),
@@ -1201,15 +1227,10 @@ function OutgoingColumn({
 	onClosed: () => void;
 }) {
 	const { rates } = useMoney();
-	const [editing, setEditing] = useState<string | null>(openId ?? null);
-	useEffect(() => {
-		if (openId) setEditing(openId);
-	}, [openId]);
-	// every way out of the editor also drops a deep link's search param
-	const closeEditor = () => {
-		setEditing(null);
-		onClosed();
-	};
+	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
+		openId,
+		onClosed,
+	);
 	// The row bell mirrors what the daily run would actually push; no bells until prefs have loaded.
 	const prefs = useQuery(orpc.notifications.prefs.queryOptions()).data;
 	const reminderDays = prefs?.kinds.subscription_due.days ?? 0;
@@ -1413,11 +1434,13 @@ function OutgoingRow({
 }) {
 	const { scale, suffix } = usePlanPeriod();
 	const expired = isExpired(exp, today);
-	const due = showSchedule ? nextPayment(exp, today) : null;
+	// one lookup serves the schedule line and the reminder bell's date
+	const next = showSchedule || reminderOn ? nextPayment(exp, today) : null;
+	const due = showSchedule ? next : null;
+	const reminderDue = reminderOn ? next : null;
 	const days = due ? daysUntil(due, today) : null;
 	// Imminent enough that you'd want to know the balance is there. Not an alarm, just a nudge.
 	const soon = days != null && days <= 7;
-	const reminderDue = reminderOn ? nextPayment(exp, today) : null;
 
 	return (
 		<li
