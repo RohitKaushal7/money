@@ -145,11 +145,16 @@ function shortDate(iso: string): string {
 }
 
 export function formatAmount(amount: number, currency: string): string {
-	return new Intl.NumberFormat("en-IN", {
-		style: "currency",
-		currency,
-		maximumFractionDigits: 0,
-	}).format(amount);
+	try {
+		return new Intl.NumberFormat("en-IN", {
+			style: "currency",
+			currency,
+			maximumFractionDigits: 0,
+		}).format(amount);
+	} catch {
+		// An unparseable currency code must never take a whole reminder run down with it.
+		return `${Math.round(amount)} ${currency}`.trim();
+	}
 }
 
 function plural(n: number): string {
@@ -176,7 +181,7 @@ export function computeReminders(
 
 	for (const e of input.recurring) {
 		if (e.active === false || e.remind === false || !(e.amount > 0)) continue;
-		const amountLabel = formatAmount(e.amount, e.currency ?? "INR");
+		const label = () => formatAmount(e.amount, e.currency || "INR");
 		const url = `/plan?expense=${e.id}`;
 
 		if (cfg.subscription_due.enabled) {
@@ -195,7 +200,7 @@ export function computeReminders(
 									? `${e.name} charges tomorrow`
 									: `${e.name} charges in ${n} days`,
 						detail: e.paidWith || undefined,
-						amountLabel,
+						amountLabel: label(),
 						dueDate: due,
 						url,
 					});
@@ -216,7 +221,7 @@ export function computeReminders(
 							: n === 1
 								? `${e.name} ends tomorrow`
 								: `${e.name} ends in ${n} days`,
-					amountLabel,
+					amountLabel: label(),
 					dueDate: e.endDate,
 					url,
 				});

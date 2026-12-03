@@ -129,6 +129,40 @@ describe("subscription_due", () => {
 	});
 });
 
+describe("bad currency codes", () => {
+	test("formatAmount falls back instead of throwing", () => {
+		expect(typeof formatAmount(100, "bogus")).toBe("string");
+		expect(formatAmount(100, "bogus")).toContain("100");
+	});
+	test("expense with empty or odd currency still reminds", () => {
+		for (const currency of ["", "XXQ", "bogus"]) {
+			const r = run("2026-12-04", { recurring: [exp({ currency })] });
+			expect(r).toHaveLength(1);
+			expect(r[0]?.amountLabel).toBeTruthy();
+		}
+	});
+	test("holding with empty or odd currency still reminds", () => {
+		for (const currency of ["", "XXQ", "bogus"]) {
+			const r = run("2026-12-04", {
+				investments: [
+					inv({ maturityDate: "2026-12-11", principal: 5, currency }),
+				],
+			});
+			expect(r).toHaveLength(1);
+			expect(r[0]?.amountLabel).toBeTruthy();
+		}
+	});
+	test("bad currency does not throw with subscription kinds disabled", () => {
+		const off = {
+			subscription_due: { enabled: false },
+			subscription_ending: { enabled: false },
+		};
+		expect(() =>
+			run("2026-12-04", { recurring: [exp({ currency: "bogus" })] }, off),
+		).not.toThrow();
+	});
+});
+
 describe("subscription_ending", () => {
 	test("fires within 7 days, not when past", () => {
 		const r = run("2026-12-04", {
@@ -199,6 +233,10 @@ describe("holding_value_stale", () => {
 	test("type and source filters", () => {
 		expect(s("2026-09-01", { type: "bond" })).toHaveLength(0);
 		expect(s("2026-09-01", { valuationSource: "nav_api" })).toHaveLength(0);
+	});
+	test("matured or inactive holdings do not fire", () => {
+		expect(s("2026-09-01", { status: "matured" })).toHaveLength(0);
+		expect(s("2026-09-01", { active: false })).toHaveLength(0);
 	});
 	test("key changes with lastValuedOn", () => {
 		expect(s("2026-11-01")[0]?.key).not.toBe(s("2026-11-02")[0]?.key);
