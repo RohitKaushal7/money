@@ -4,6 +4,7 @@ import { useIsPhone } from "@money/ui/hooks/use-media-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
+	Bell,
 	Bot,
 	Check,
 	Coins,
@@ -26,6 +27,7 @@ import {
 import { AccountTab } from "@/components/settings/account-tab";
 import { ClaudeTab } from "@/components/settings/claude-tab";
 import { DataTab } from "@/components/settings/data-tab";
+import { NotificationsTab } from "@/components/settings/notifications-tab";
 import { SecurityTab } from "@/components/settings/security-tab";
 import { TabBar } from "@/components/tab-bar";
 import { useIsAdmin } from "@/lib/admin";
@@ -35,6 +37,7 @@ import { orpc } from "@/utils/orpc";
 const TABS = [
 	{ key: "money", label: "Money" },
 	{ key: "security", label: "Security" },
+	{ key: "notifications", label: "Notifications" },
 	{ key: "account", label: "Account" },
 	{ key: "data", label: "Data" },
 	{ key: "claude", label: "Claude" },
@@ -45,6 +48,7 @@ type Tab = (typeof TABS)[number]["key"];
 const ICON: Record<Tab, typeof Coins> = {
 	money: Coins,
 	security: KeyRound,
+	notifications: Bell,
 	account: UserRound,
 	data: Download,
 	claude: Bot,
@@ -53,6 +57,7 @@ const ICON: Record<Tab, typeof Coins> = {
 const BLURB: Record<Tab, string> = {
 	money: "How every figure is converted, taxed, and shown.",
 	security: "Your password, and who can see the screen.",
+	notifications: "Reminders on this device, and which ones you get.",
 	account: "Who you are, and where you're signed in.",
 	data: "Export your transactions, plan, and spending as CSV.",
 	claude: "Let Claude Code read your data, and see what it changed.",
@@ -110,6 +115,7 @@ function TabContent({ tab }: { tab: Tab }) {
 				</>
 			)}
 			{tab === "security" && <SecurityTab />}
+			{tab === "notifications" && <NotificationsTab />}
 			{tab === "account" && <AccountTab />}
 			{tab === "data" && <DataTab />}
 			{tab === "claude" && <ClaudeTab />}
