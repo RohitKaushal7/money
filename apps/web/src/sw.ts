@@ -29,7 +29,7 @@ cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 registerRoute(
 	new NavigationRoute(createHandlerBoundToURL("index.html"), {
-		denylist: [/^\/rpc/, /^\/api/, /^\/mcp/, /^\/healthz/],
+		denylist: [/^\/rpc/, /^\/api/, /^\/mcp/, /^\/healthz/, /^\/\.well-known\//],
 	}),
 );
 
@@ -48,14 +48,36 @@ const client: AppRouterClient = createORPCClient(
 	}),
 );
 
-self.addEventListener("push", (event) => {
-	let payload: PushPayload;
+const FALLBACK_PUSH: PushPayload = {
+	title: "money",
+	body: "You have a new reminder",
+	url: "/",
+	tag: "money",
+};
+
+// Always shows something: a push that shows no notification can get the permission revoked.
+function readPayload(event: PushEvent): PushPayload {
+	let raw: Partial<Record<keyof PushPayload, unknown>> = {};
 	try {
-		payload = event.data?.json() as PushPayload;
+		const data = event.data?.json();
+		if (data && typeof data === "object") raw = data;
 	} catch {
-		return;
+		// malformed or empty: use the fallback
 	}
-	if (!payload?.title) return;
+	const pick = (k: keyof PushPayload) =>
+		typeof raw[k] === "string" && raw[k]
+			? (raw[k] as string)
+			: FALLBACK_PUSH[k];
+	return {
+		title: pick("title"),
+		body: pick("body"),
+		url: pick("url"),
+		tag: pick("tag"),
+	};
+}
+
+self.addEventListener("push", (event) => {
+	const payload = readPayload(event);
 	event.waitUntil(
 		self.registration.showNotification(payload.title, {
 			body: payload.body,
@@ -79,13 +101,17 @@ self.addEventListener("notificationclick", (event) => {
 				type: "window",
 				includeUncontrolled: true,
 			});
-			const existing = windows.find((c) =>
-				c.url.startsWith(self.location.origin),
+			const existing = windows.find(
+				(c) => new URL(c.url).origin === self.location.origin,
 			);
 			if (existing) {
-				await existing.focus();
-				await existing.navigate(target);
-				return;
+				try {
+					await existing.focus();
+					// navigate() rejects for windows this worker doesn't control, and may resolve null.
+					if (await existing.navigate(target)) return;
+				} catch {
+					// fall through to openWindow
+				}
 			}
 			await self.clients.openWindow(target);
 		})(),
