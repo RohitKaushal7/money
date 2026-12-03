@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import {
 	CalendarClock,
 	CalendarX,
@@ -14,7 +14,7 @@ import { setNotificationSheetOpen } from "@/lib/notification-sheet";
 import { usePreference } from "@/lib/preferences";
 import { relativeDay } from "@/lib/relative-day";
 import { orpc } from "@/utils/orpc";
-import { useReminders } from "./bell";
+import { useReminders } from "./use-reminders";
 
 const KIND_ICON: Record<string, LucideIcon> = {
 	subscription_due: CalendarClock,
@@ -24,19 +24,10 @@ const KIND_ICON: Record<string, LucideIcon> = {
 	statement_import_due: FileUp,
 };
 
-/** `/plan?tab=x` -> { to: "/plan", search: { tab: "x" } } for the router. */
-function parseUrl(url: string) {
-	const u = new URL(url, "http://local");
-	return {
-		to: u.pathname,
-		search: Object.fromEntries(u.searchParams.entries()),
-	};
-}
-
 export function NotificationList({ onClose }: { onClose?: () => void }) {
 	const { data, isLoading } = useReminders();
 	const [hidden] = usePreference("privacy.hidden");
-	const navigate = useNavigate();
+	const router = useRouter();
 	const queryClient = useQueryClient();
 	const dismiss = useMutation(
 		orpc.notifications.dismiss.mutationOptions({
@@ -54,14 +45,16 @@ export function NotificationList({ onClose }: { onClose?: () => void }) {
 	return (
 		<div className="flex flex-col gap-1">
 			{!data.enabled && (
-				<Link
-					to="/settings"
-					search={{ tab: "notifications" } as never}
-					onClick={close}
-					className="pressable rounded-xl bg-secondary/60 px-3 py-3 text-muted-foreground text-sm"
+				<button
+					type="button"
+					onClick={() => {
+						close();
+						router.history.push("/settings?tab=notifications");
+					}}
+					className="pressable rounded-xl bg-secondary/60 px-3 py-3 text-left text-muted-foreground text-sm"
 				>
 					Reminders are off — turn them on in Settings
-				</Link>
+				</button>
 			)}
 			{data.items.length === 0 ? (
 				<p className="py-6 text-center text-muted-foreground text-sm">
@@ -87,7 +80,7 @@ export function NotificationList({ onClose }: { onClose?: () => void }) {
 									onClick={() => {
 										haptics.selected();
 										close();
-										navigate(parseUrl(r.url) as never);
+										router.history.push(r.url);
 									}}
 									className="pressable flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 text-left"
 								>
@@ -123,7 +116,9 @@ export function NotificationList({ onClose }: { onClose?: () => void }) {
 								{r.lifecycle === "date" && (
 									<button
 										type="button"
-										disabled={dismiss.isPending}
+										disabled={
+											dismiss.isPending && dismiss.variables?.key === r.key
+										}
 										onClick={() => dismiss.mutate({ key: r.key })}
 										className="pressable touch:h-11 shrink-0 rounded-full px-3 text-muted-foreground text-xs hover:bg-secondary"
 									>

@@ -1,6 +1,6 @@
 import { Button } from "@money/ui/components/button";
 import { Sheet } from "@money/ui/components/sheet";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Bell } from "lucide-react";
 import { useEffect } from "react";
@@ -10,16 +10,7 @@ import {
 } from "@/lib/notification-sheet";
 import { orpc } from "@/utils/orpc";
 import { NotificationList } from "./list";
-
-const FIVE_MINUTES = 5 * 60_000;
-
-/** Reminders, from `notifications.list`. Shared by the bell badge and the sheet; React Query dedupes. */
-export function useReminders() {
-	return useQuery({
-		...orpc.notifications.list.queryOptions(),
-		refetchInterval: FIVE_MINUTES,
-	});
-}
+import { useReminders } from "./use-reminders";
 
 /**
  * The bell with an unseen-count badge. Opens the one shared {@link NotificationSheet}.
