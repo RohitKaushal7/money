@@ -20,6 +20,7 @@ const {
 	settings,
 } = await import("@money/db");
 const { istToday } = await import("@money/shared/notifications");
+const { eq, inArray } = await import("drizzle-orm");
 const { appDbFor, controlDb } = await import("../db");
 const { dataDir } = await import("../paths");
 const { buildPayloads, runDailyPush, shouldCatchUp, KEY_LAST_RUN } =
@@ -191,5 +192,88 @@ describe("runDailyPush", () => {
 		const { existsSync } = await import("node:fs");
 		const { userAppDbPath } = await import("@money/analytics");
 		expect(existsSync(userAppDbPath(dataDir(), "does-not-exist"))).toBe(false);
+	});
+
+	test("partial delivery marks only the delivered keys; failed one retries next day", async () => {
+		const db = appDbFor(UID);
+		await db.insert(investments).values({
+			name: "Gold",
+			type: "gold",
+			incomeClass: "growth",
+			valuationSource: "manual",
+			currentValue: 1,
+			updatedAt: new Date(NOW.getTime() - 60 * 86_400_000),
+		});
+		const all = await runDailyPush({ now: NOW, send: failing, uids: [UID] });
+		expect(all.pushed).toBe(0);
+		const keys = (await db.select().from(notificationLog)).map((l) => l.key);
+		expect(keys.length).toBe(2);
+		const bad = keys[0] as string;
+		await clearRun();
+		const flaky: Sender = async (_s, p) =>
+			p.tag === bad ? { ok: false, status: 500, error: "x" } : { ok: true };
+		const res = await runDailyPush({ now: NOW, send: flaky, uids: [UID] });
+		expect(res.pushed).toBe(1);
+		const logs = await db.select().from(notificationLog);
+		expect(logs.find((l) => l.key === bad)?.pushedAt).toBeNull();
+		expect(logs.filter((l) => l.key !== bad).every((l) => l.pushedAt)).toBe(
+			true,
+		);
+		calls.length = 0;
+		const next = await runDailyPush({
+			now: DAY2,
+			send: recording,
+			uids: [UID],
+		});
+		expect(next.pushed).toBe(1);
+		expect(calls).toEqual([bad]);
+		await db.delete(investments).where(eq(investments.name, "Gold"));
+	});
+
+	test("concurrent calls coalesce: sender invoked once per payload", async () => {
+		const [a, b] = await Promise.all([
+			runDailyPush({ now: NOW, send: recording, uids: [UID] }),
+			runDailyPush({ now: NOW, send: recording, uids: [UID] }),
+		]);
+		expect(a).toEqual(b);
+		expect(calls).toHaveLength(1);
+	});
+
+	test(">3 new reminders -> one summary, all keys marked, no individual resend", async () => {
+		const db = appDbFor(UID);
+		for (const n of ["A", "B", "C"]) {
+			await db.insert(investments).values({
+				name: n,
+				type: "equity",
+				incomeClass: "growth",
+				valuationSource: "manual",
+				currentValue: 1,
+				updatedAt: new Date(NOW.getTime() - 60 * 86_400_000),
+			});
+		}
+		const res = await runDailyPush({ now: NOW, send: recording, uids: [UID] });
+		expect(calls).toEqual(["summary"]);
+		expect(res.pushed).toBe(4);
+		const logs = await db.select().from(notificationLog);
+		expect(logs.filter((l) => l.pushedAt)).toHaveLength(4);
+		calls.length = 0;
+		await runDailyPush({ now: DAY2, send: recording, uids: [UID] });
+		expect(calls).toHaveLength(0);
+		await db
+			.delete(investments)
+			.where(inArray(investments.name, ["A", "B", "C"]));
+	});
+
+	test("failure listing uids does not write last_run", async () => {
+		await expect(
+			runDailyPush({
+				now: NOW,
+				send: recording,
+				listUids: async () => {
+					throw new Error("db down");
+				},
+			}),
+		).rejects.toThrow("db down");
+		expect(await controlDb().select().from(installMeta)).toHaveLength(0);
 	});
 });

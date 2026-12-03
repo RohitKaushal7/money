@@ -23,6 +23,9 @@ import {
 	webPushSender,
 } from "./push";
 
+const msg = (e: unknown): string =>
+	e instanceof Error ? e.message : String(e);
+
 export const KEY_LAST_RUN = "notifications.last_run";
 const MAX_INDIVIDUAL = 3;
 const CATCH_UP_DELAY_MS = 30_000;
@@ -115,26 +118,45 @@ async function pushForUser(
 	const newOnes = open.filter((r) => fresh.has(r.key));
 	if (newOnes.length === 0) return 0;
 
-	let delivered = 0;
-	for (const p of buildPayloads(newOnes, await hasPin(uid))) {
-		delivered += (await sendToUser(uid, p, send)).delivered;
+	const payloads = buildPayloads(newOnes, await hasPin(uid));
+	const isSummary = payloads.length === 1 && payloads[0]?.tag === "summary";
+	// A key is marked pushed only when the payload that carries it reached a device; a failed one retries tomorrow.
+	const markKeys: string[] = [];
+	for (const p of payloads) {
+		if ((await sendToUser(uid, p, send)).delivered > 0) {
+			if (isSummary) markKeys.push(...newOnes.map((r) => r.key));
+			else markKeys.push(p.tag);
+		}
 	}
-	if (delivered === 0) return 0; // leave pushed_at null: retry tomorrow
+	if (markKeys.length === 0) return 0;
 	await db
 		.update(notificationLog)
 		.set({ pushedAt: now })
-		.where(
-			inArray(
-				notificationLog.key,
-				newOnes.map((r) => r.key),
-			),
-		);
-	return newOnes.length;
+		.where(inArray(notificationLog.key, markKeys));
+	return markKeys.length;
 }
 
-export async function runDailyPush(
-	opts: { now?: Date; send?: Sender; uids?: string[] } = {},
-): Promise<{ ran: boolean; users: number; pushed: number }> {
+type RunResult = { ran: boolean; users: number; pushed: number };
+type RunOpts = {
+	now?: Date;
+	send?: Sender;
+	uids?: string[];
+	listUids?: () => Promise<string[]>;
+};
+
+let inFlight: Promise<RunResult> | null = null;
+
+/** Overlapping calls (catch-up timer + 09:00 timer) coalesce onto one run. */
+export function runDailyPush(opts: RunOpts = {}): Promise<RunResult> {
+	if (inFlight) return inFlight;
+	const p = runOnce(opts).finally(() => {
+		inFlight = null;
+	});
+	inFlight = p;
+	return p;
+}
+
+async function runOnce(opts: RunOpts): Promise<RunResult> {
 	const now = opts.now ?? new Date();
 	const send = opts.send ?? webPushSender;
 	const today = istToday(now);
@@ -143,15 +165,17 @@ export async function runDailyPush(
 
 	const uids =
 		opts.uids ??
-		(await controlDb().select({ id: user.id }).from(user)).map((u) => u.id);
+		(await (
+			opts.listUids ??
+			(async () =>
+				(await controlDb().select({ id: user.id }).from(user)).map((u) => u.id))
+		)());
 	let pushed = 0;
 	for (const uid of uids) {
 		try {
 			pushed += await pushForUser(uid, now, send);
 		} catch (e) {
-			console.error(
-				`[notifications] user ${uid}: ${e instanceof Error ? e.message : String(e)}`,
-			);
+			console.error(`[notifications] user ${uid}: ${msg(e)}`);
 		}
 	}
 	await writeLastRun(today);
@@ -178,9 +202,7 @@ export function startNotificationScheduler(): void {
 			try {
 				await runDailyPush();
 			} catch (e) {
-				console.error(
-					`[notifications] run failed: ${e instanceof Error ? e.message : String(e)}`,
-				);
+				console.error(`[notifications] run failed: ${msg(e)}`);
 			}
 			armNext();
 		};
@@ -198,22 +220,16 @@ export function startNotificationScheduler(): void {
 						try {
 							await runDailyPush();
 						} catch (e) {
-							console.error(
-								`[notifications] catch-up failed: ${e instanceof Error ? e.message : String(e)}`,
-							);
+							console.error(`[notifications] catch-up failed: ${msg(e)}`);
 						}
 					});
 				}
 			})
 			.catch((e) =>
-				console.error(
-					`[notifications] last-run read failed: ${e instanceof Error ? e.message : String(e)}`,
-				),
+				console.error(`[notifications] last-run read failed: ${msg(e)}`),
 			);
 		armNext();
 	} catch (e) {
-		console.error(
-			`[notifications] scheduler failed to start: ${e instanceof Error ? e.message : String(e)}`,
-		);
+		console.error(`[notifications] scheduler failed to start: ${msg(e)}`);
 	}
 }
