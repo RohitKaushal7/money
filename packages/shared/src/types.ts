@@ -144,6 +144,8 @@ export interface RecurringExpense {
 	source?: "manual" | "seeded";
 	/** what it is paid with, as the owner writes it: a card's name, "UPI AutoPay", "Auto-debit"… */
 	paidWith?: string;
+	/** false = never remind about this expense; absent = true */
+	remind?: boolean;
 }
 
 /** XIRR + totals for one investment (computed over its cashflows + current value as the final flow). */

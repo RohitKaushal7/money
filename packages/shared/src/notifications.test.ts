@@ -1,0 +1,267 @@
+import { describe, expect, test } from "bun:test";
+import {
+	computeReminders,
+	formatAmount,
+	hasScheduledReminder,
+	istToday,
+	nextRunAt,
+	resolvePrefs,
+} from "./notifications";
+import type { Investment, RecurringExpense } from "./types";
+
+const exp = (o: Partial<RecurringExpense> = {}): RecurringExpense => ({
+	id: "1",
+	name: "Netflix",
+	amount: 649,
+	cadence: "monthly",
+	active: true,
+	startDate: "2026-01-05",
+	...o,
+});
+
+const inv = (
+	o: Partial<Investment & { lastValuedOn?: string }> = {},
+): Investment & { lastValuedOn?: string } => ({
+	id: "h1",
+	name: "Bond A",
+	type: "bond",
+	incomeClass: "income",
+	valuationSource: "manual",
+	isPassiveIncomeSource: true,
+	active: true,
+	...o,
+});
+
+const run = (
+	today: string,
+	o: {
+		recurring?: RecurringExpense[];
+		investments?: (Investment & { lastValuedOn?: string })[];
+		newestTxnDate?: string | null;
+	},
+	prefs = {},
+) =>
+	computeReminders(
+		{
+			today,
+			recurring: o.recurring ?? [],
+			investments: o.investments ?? [],
+			newestTxnDate: o.newestTxnDate ?? null,
+		},
+		prefs,
+	);
+
+describe("time", () => {
+	test("istToday at 20:00 UTC is the next IST day", () => {
+		expect(istToday(new Date("2026-12-04T20:00:00Z"))).toBe("2026-12-05");
+	});
+	test("nextRunAt is the next 09:00 IST strictly after now", () => {
+		expect(nextRunAt(new Date("2026-12-04T03:00:00Z")).toISOString()).toBe(
+			"2026-12-04T03:30:00.000Z",
+		);
+		expect(nextRunAt(new Date("2026-12-04T03:30:00Z")).toISOString()).toBe(
+			"2026-12-05T03:30:00.000Z",
+		);
+	});
+});
+
+describe("prefs", () => {
+	test("defaults and clamping", () => {
+		expect(resolvePrefs({}).subscription_due).toEqual({
+			enabled: true,
+			days: 1,
+		});
+		expect(
+			resolvePrefs({ statement_import_due: { days: 999 } }).statement_import_due
+				.days,
+		).toBe(365);
+		expect(
+			resolvePrefs({ statement_import_due: { days: -4 } }).statement_import_due
+				.days,
+		).toBe(0);
+		expect(
+			resolvePrefs({ subscription_due: { days: null } }).subscription_due.days,
+		).toBe(1);
+	});
+});
+
+describe("subscription_due", () => {
+	test("fires within window", () => {
+		const r = run("2026-12-04", { recurring: [exp()] });
+		expect(r).toHaveLength(1);
+		expect(r[0]?.key).toBe("subscription_due:exp:1:2026-12-05");
+		expect(r[0]?.title).toBe("Netflix charges tomorrow");
+		expect(r[0]?.url).toBe("/plan?expense=1");
+		expect(run("2026-12-03", { recurring: [exp()] })).toHaveLength(0);
+	});
+	test("today and n days copy, paidWith detail", () => {
+		const r = run("2026-12-05", { recurring: [exp({ paidWith: "HDFC" })] });
+		expect(r[0]?.title).toBe("Netflix charges today");
+		expect(r[0]?.detail).toBe("HDFC");
+		const r3 = run(
+			"2026-12-02",
+			{ recurring: [exp()] },
+			{ subscription_due: { days: 3 } },
+		);
+		expect(r3[0]?.title).toBe("Netflix charges in 3 days");
+	});
+	test("skips remind=false, amount 0, no startDate, inactive", () => {
+		for (const o of [
+			{ remind: false },
+			{ amount: 0 },
+			{ startDate: undefined },
+			{ active: false },
+		]) {
+			expect(run("2026-12-04", { recurring: [exp(o)] })).toHaveLength(0);
+		}
+	});
+	test("amount label uses the expense currency", () => {
+		const r = run("2026-12-04", {
+			recurring: [exp({ amount: 100, currency: "USD" })],
+		});
+		expect(r[0]?.amountLabel).toContain("$");
+		expect(r[0]?.amountLabel).not.toContain("₹");
+	});
+	test("days override of 0 is honoured", () => {
+		const p = { subscription_due: { days: 0 } };
+		expect(run("2026-12-04", { recurring: [exp()] }, p)).toHaveLength(0);
+		expect(run("2026-12-05", { recurring: [exp()] }, p)).toHaveLength(1);
+	});
+});
+
+describe("subscription_ending", () => {
+	test("fires within 7 days, not when past", () => {
+		const r = run("2026-12-04", {
+			recurring: [exp({ endDate: "2026-12-10", startDate: "2026-01-20" })],
+		});
+		expect(r).toHaveLength(1);
+		expect(r[0]?.kind).toBe("subscription_ending");
+		expect(r[0]?.key).toBe("subscription_ending:exp:1:2026-12-10");
+		expect(r[0]?.title).toBe("Netflix ends in 6 days");
+		expect(
+			run("2026-12-04", {
+				recurring: [exp({ endDate: "2026-12-03", startDate: "2026-01-20" })],
+			}),
+		).toHaveLength(0);
+	});
+	test("tomorrow and today copy", () => {
+		const t = (today: string) =>
+			run(today, {
+				recurring: [exp({ endDate: "2026-12-10", startDate: "2026-01-20" })],
+			})[0]?.title;
+		expect(t("2026-12-09")).toBe("Netflix ends tomorrow");
+		expect(t("2026-12-10")).toBe("Netflix ends today");
+	});
+});
+
+describe("holding_maturing", () => {
+	const m = (maturityDate: string, o: Partial<Investment> = {}) =>
+		run("2026-12-04", { investments: [inv({ maturityDate, ...o })] });
+	test("before and after maturity", () => {
+		expect(m("2026-12-11")[0]?.title).toBe("Bond A matures in 7 days");
+		expect(m("2026-12-11")[0]?.url).toBe("/plan?holding=h1");
+		expect(m("2026-11-29")[0]?.title).toBe(
+			"Bond A matured on 29 Nov — update it",
+		);
+		expect(m("2026-11-03")).toHaveLength(0);
+	});
+	test("status and auto_renew", () => {
+		expect(m("2026-11-29", { status: "matured" })).toHaveLength(0);
+		expect(m("2026-11-29", { active: false })).toHaveLength(0);
+		expect(m("2026-12-02", { actionOnMaturity: "auto_renew" })).toHaveLength(0);
+		expect(m("2026-12-06", { actionOnMaturity: "auto_renew" })).toHaveLength(1);
+	});
+	test("amount label prefers currentValue and holding currency", () => {
+		const r = m("2026-12-11", {
+			principal: 100,
+			currentValue: 120,
+			currency: "USD",
+		});
+		expect(r[0]?.amountLabel).toContain("$");
+		expect(r[0]?.amountLabel).toContain("120");
+	});
+});
+
+describe("holding_value_stale", () => {
+	const s = (lastValuedOn: string | undefined, o: Partial<Investment> = {}) =>
+		run("2026-12-04", {
+			investments: [inv({ type: "equity", lastValuedOn, ...o })],
+		});
+	test("strictly older than 30 days", () => {
+		const r = s("2026-11-03");
+		expect(r).toHaveLength(1);
+		expect(r[0]?.title).toBe("Update Bond A's value");
+		expect(r[0]?.detail).toBe("Last updated 31 days ago");
+		expect(r[0]?.key).toBe("holding_value_stale:inv:h1:2026-11-03");
+		expect(s("2026-11-04")).toHaveLength(0);
+		expect(s(undefined)).toHaveLength(0);
+	});
+	test("type and source filters", () => {
+		expect(s("2026-09-01", { type: "bond" })).toHaveLength(0);
+		expect(s("2026-09-01", { valuationSource: "nav_api" })).toHaveLength(0);
+	});
+	test("key changes with lastValuedOn", () => {
+		expect(s("2026-11-01")[0]?.key).not.toBe(s("2026-11-02")[0]?.key);
+	});
+});
+
+describe("statement_import_due", () => {
+	test("fires when older than 35 days", () => {
+		const r = run("2026-12-04", { newestTxnDate: "2026-10-29" });
+		expect(r).toHaveLength(1);
+		expect(r[0]?.title).toBe("Import a new statement");
+		expect(r[0]?.detail).toBe("Newest transaction is 36 days old");
+		expect(r[0]?.key).toBe("statement_import_due:2026-10-29");
+		expect(r[0]?.url).toBe("/import");
+		expect(run("2026-12-04", { newestTxnDate: "2026-10-30" })).toHaveLength(0);
+		expect(run("2026-12-04", { newestTxnDate: null })).toHaveLength(0);
+	});
+});
+
+describe("computeReminders", () => {
+	test("disabled kind yields nothing", () => {
+		expect(
+			run(
+				"2026-12-04",
+				{ recurring: [exp()] },
+				{ subscription_due: { enabled: false } },
+			),
+		).toHaveLength(0);
+	});
+	test("sorted by dueDate, undated last", () => {
+		const r = run(
+			"2026-12-04",
+			{
+				recurring: [
+					exp({ id: "a", startDate: "2026-01-07" }),
+					exp({ id: "b" }),
+				],
+				newestTxnDate: "2026-10-01",
+			},
+			{ subscription_due: { days: 5 } },
+		);
+		expect(r.map((x) => x.kind)).toEqual([
+			"subscription_due",
+			"subscription_due",
+			"statement_import_due",
+		]);
+		expect(r[0]?.dueDate).toBe("2026-12-05");
+	});
+});
+
+describe("helpers", () => {
+	test("hasScheduledReminder", () => {
+		expect(hasScheduledReminder(exp(), "2026-12-04")).toBe(true);
+		expect(hasScheduledReminder(exp({ remind: false }), "2026-12-04")).toBe(
+			false,
+		);
+		expect(hasScheduledReminder(exp({ amount: 0 }), "2026-12-04")).toBe(false);
+		expect(
+			hasScheduledReminder(exp({ startDate: undefined }), "2026-12-04"),
+		).toBe(false);
+	});
+	test("formatAmount", () => {
+		expect(formatAmount(1500, "INR")).toContain("₹");
+		expect(formatAmount(1500, "INR")).toContain("1,500");
+	});
+});

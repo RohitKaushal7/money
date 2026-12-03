@@ -1,0 +1,328 @@
+import { daysUntil, nextPayment } from "./schedule";
+import type { Investment, RecurringExpense } from "./types";
+
+/**
+ * Reminder kinds: which things the app can nudge the owner about, and the pure rules deciding when each
+ * one is open. No I/O — the API engine feeds in plan data and "today" (IST) and gets reminders back.
+ *
+ * Two lifecycles. `date` kinds count down to a calendar date (a charge, an end, a maturity) and are keyed
+ * by that date, so the next cycle is a new reminder. `fix` kinds stay open until the owner fixes the
+ * underlying data and are keyed by the stale value, so fixing it and letting it go stale again re-fires.
+ */
+
+export const NOTIFICATION_KINDS = [
+	"subscription_due",
+	"subscription_ending",
+	"holding_maturing",
+	"holding_value_stale",
+	"statement_import_due",
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+export interface KindSpec {
+	kind: NotificationKind;
+	lifecycle: "date" | "fix";
+	defaultDays: number;
+	/** `before` = N days ahead of a date; `after` = N days past a date */
+	direction: "before" | "after";
+	label: string;
+	explain: string;
+}
+
+export const KIND_SPECS: Record<NotificationKind, KindSpec> = {
+	subscription_due: {
+		kind: "subscription_due",
+		lifecycle: "date",
+		defaultDays: 1,
+		direction: "before",
+		label: "Subscription charges",
+		explain: "A recurring expense is about to take money.",
+	},
+	subscription_ending: {
+		kind: "subscription_ending",
+		lifecycle: "date",
+		defaultDays: 7,
+		direction: "before",
+		label: "Subscription ending",
+		explain: "A recurring expense reaches its end date soon.",
+	},
+	holding_maturing: {
+		kind: "holding_maturing",
+		lifecycle: "date",
+		defaultDays: 7,
+		direction: "before",
+		label: "Holding maturing",
+		explain:
+			"A holding is about to mature, or matured and still needs updating.",
+	},
+	holding_value_stale: {
+		kind: "holding_value_stale",
+		lifecycle: "fix",
+		defaultDays: 30,
+		direction: "after",
+		label: "Holding value out of date",
+		explain: "A manually valued holding has not been updated for a while.",
+	},
+	statement_import_due: {
+		kind: "statement_import_due",
+		lifecycle: "fix",
+		defaultDays: 35,
+		direction: "after",
+		label: "Statement import",
+		explain: "The newest imported transaction is getting old.",
+	},
+};
+
+export type KindPrefs = Partial<
+	Record<NotificationKind, { enabled?: boolean; days?: number | null }>
+>;
+
+function clampDays(n: number): number {
+	return Math.min(365, Math.max(0, Math.round(n)));
+}
+
+/** Fill defaults and clamp overrides: every kind on, `days` an integer in 0–365. */
+export function resolvePrefs(
+	p: KindPrefs,
+): Record<NotificationKind, { enabled: boolean; days: number }> {
+	const out = {} as Record<
+		NotificationKind,
+		{ enabled: boolean; days: number }
+	>;
+	for (const kind of NOTIFICATION_KINDS) {
+		const o = p[kind];
+		out[kind] = {
+			enabled: o?.enabled ?? true,
+			days:
+				o?.days != null && Number.isFinite(o.days)
+					? clampDays(o.days)
+					: KIND_SPECS[kind].defaultDays,
+		};
+	}
+	return out;
+}
+
+export interface Reminder {
+	kind: NotificationKind;
+	key: string;
+	lifecycle: "date" | "fix";
+	title: string;
+	detail?: string;
+	amountLabel?: string;
+	dueDate?: string;
+	url: string;
+}
+
+export interface ReminderInputs {
+	/** IST YYYY-MM-DD */
+	today: string;
+	recurring: RecurringExpense[];
+	investments: (Investment & { lastValuedOn?: string })[];
+	/** null = no analytics */
+	newestTxnDate: string | null;
+}
+
+const STALE_TYPES = new Set(["equity", "mutual_fund", "gold", "other"]);
+const MONTHS = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec",
+];
+
+/** `2026-11-29` → `29 Nov` */
+function shortDate(iso: string): string {
+	const [, m, d] = iso.split("-").map(Number);
+	return `${d} ${MONTHS[(m ?? 1) - 1]}`;
+}
+
+export function formatAmount(amount: number, currency: string): string {
+	return new Intl.NumberFormat("en-IN", {
+		style: "currency",
+		currency,
+		maximumFractionDigits: 0,
+	}).format(amount);
+}
+
+function plural(n: number): string {
+	return `${n} day${n === 1 ? "" : "s"}`;
+}
+
+/** Whether a recurring expense can ever produce a reminder: not muted, has money, has a schedule. */
+export function hasScheduledReminder(
+	exp: RecurringExpense,
+	today: string,
+): boolean {
+	return (
+		exp.remind !== false && exp.amount > 0 && nextPayment(exp, today) != null
+	);
+}
+
+export function computeReminders(
+	input: ReminderInputs,
+	prefs: KindPrefs,
+): Reminder[] {
+	const { today } = input;
+	const cfg = resolvePrefs(prefs);
+	const out: Reminder[] = [];
+
+	for (const e of input.recurring) {
+		if (e.active === false || e.remind === false || !(e.amount > 0)) continue;
+		const amountLabel = formatAmount(e.amount, e.currency ?? "INR");
+		const url = `/plan?expense=${e.id}`;
+
+		if (cfg.subscription_due.enabled) {
+			const due = nextPayment(e, today);
+			if (due) {
+				const n = daysUntil(due, today);
+				if (n >= 0 && n <= cfg.subscription_due.days) {
+					out.push({
+						kind: "subscription_due",
+						key: `subscription_due:exp:${e.id}:${due}`,
+						lifecycle: "date",
+						title:
+							n === 0
+								? `${e.name} charges today`
+								: n === 1
+									? `${e.name} charges tomorrow`
+									: `${e.name} charges in ${n} days`,
+						detail: e.paidWith || undefined,
+						amountLabel,
+						dueDate: due,
+						url,
+					});
+				}
+			}
+		}
+
+		if (cfg.subscription_ending.enabled && e.endDate) {
+			const n = daysUntil(e.endDate, today);
+			if (n >= 0 && n <= cfg.subscription_ending.days) {
+				out.push({
+					kind: "subscription_ending",
+					key: `subscription_ending:exp:${e.id}:${e.endDate}`,
+					lifecycle: "date",
+					title:
+						n === 0
+							? `${e.name} ends today`
+							: n === 1
+								? `${e.name} ends tomorrow`
+								: `${e.name} ends in ${n} days`,
+					amountLabel,
+					dueDate: e.endDate,
+					url,
+				});
+			}
+		}
+	}
+
+	for (const h of input.investments) {
+		const url = `/plan?holding=${h.id}`;
+
+		if (
+			cfg.holding_maturing.enabled &&
+			h.maturityDate &&
+			h.active !== false &&
+			(h.status ?? "active") === "active"
+		) {
+			const n = daysUntil(h.maturityDate, today);
+			const open =
+				n <= cfg.holding_maturing.days &&
+				n >= (h.actionOnMaturity === "auto_renew" ? 0 : -30);
+			if (open) {
+				const value = h.currentValue ?? h.principal;
+				out.push({
+					kind: "holding_maturing",
+					key: `holding_maturing:inv:${h.id}:${h.maturityDate}`,
+					lifecycle: "date",
+					title:
+						n > 0
+							? `${h.name} matures in ${plural(n)}`
+							: `${h.name} matured on ${shortDate(h.maturityDate)} — update it`,
+					amountLabel:
+						value != null
+							? formatAmount(value, h.currency ?? "INR")
+							: undefined,
+					dueDate: h.maturityDate,
+					url,
+				});
+			}
+		}
+
+		if (
+			cfg.holding_value_stale.enabled &&
+			h.lastValuedOn &&
+			h.active !== false &&
+			(h.status ?? "active") === "active" &&
+			h.valuationSource === "manual" &&
+			STALE_TYPES.has(h.type)
+		) {
+			const age = daysUntil(today, h.lastValuedOn);
+			if (age > cfg.holding_value_stale.days) {
+				out.push({
+					kind: "holding_value_stale",
+					key: `holding_value_stale:inv:${h.id}:${h.lastValuedOn}`,
+					lifecycle: "fix",
+					title: `Update ${h.name}'s value`,
+					detail: `Last updated ${age} days ago`,
+					url,
+				});
+			}
+		}
+	}
+
+	if (cfg.statement_import_due.enabled && input.newestTxnDate != null) {
+		const age = daysUntil(today, input.newestTxnDate);
+		if (age > cfg.statement_import_due.days) {
+			out.push({
+				kind: "statement_import_due",
+				key: `statement_import_due:${input.newestTxnDate}`,
+				lifecycle: "fix",
+				title: "Import a new statement",
+				detail: `Newest transaction is ${age} days old`,
+				url: "/import",
+			});
+		}
+	}
+
+	return out
+		.map((r, i) => ({ r, i }))
+		.sort((a, b) => {
+			const x = a.r.dueDate;
+			const y = b.r.dueDate;
+			if (x === y) return a.i - b.i;
+			if (x === undefined) return 1;
+			if (y === undefined) return -1;
+			return x < y ? -1 : 1;
+		})
+		.map((s) => s.r);
+}
+
+const IST_OFFSET_MS = 5.5 * 3_600_000;
+
+/** Calendar date in Asia/Kolkata, `YYYY-MM-DD`. The server clock is UTC; IST is already tomorrow at 18:30Z. */
+export function istToday(now: Date = new Date()): string {
+	return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+		now,
+	);
+}
+
+/** The next 09:00 Asia/Kolkata strictly after `now`. IST is fixed +05:30 with no DST. */
+export function nextRunAt(now: Date): Date {
+	const [y, m, d] = istToday(now).split("-").map(Number) as [
+		number,
+		number,
+		number,
+	];
+	let at = Date.UTC(y, m - 1, d, 9) - IST_OFFSET_MS;
+	if (at <= now.getTime()) at += 86_400_000;
+	return new Date(at);
+}
