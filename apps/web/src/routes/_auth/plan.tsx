@@ -16,6 +16,7 @@ import {
 	type RecurringExpense,
 	toISODate,
 } from "@money/shared";
+import { hasScheduledReminder } from "@money/shared/notifications";
 import { Button } from "@money/ui/components/button";
 import { Dialog, DialogContent } from "@money/ui/components/dialog";
 import { Input } from "@money/ui/components/input";
@@ -25,6 +26,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
 	AlertTriangle,
+	Bell,
+	BellOff,
 	CalendarClock,
 	Check,
 	ChevronRight,
@@ -36,6 +39,7 @@ import {
 	type FormEvent,
 	type KeyboardEvent,
 	type ReactNode,
+	useEffect,
 	useMemo,
 	useState,
 } from "react";
@@ -55,9 +59,27 @@ import { useIsDesktop } from "@/lib/media";
 import { usePlanPeriod } from "@/lib/period";
 import { platformLabel, platformsOf } from "@/lib/platforms";
 import { usePreference } from "@/lib/preferences";
+import { reminderLabel } from "@/lib/reminder-label";
 import { orpc } from "@/utils/orpc";
 
-export const Route = createFileRoute("/_auth/plan")({ component: PlanPage });
+/** A search value that arrives as a string (typed URL) or a number (router-parsed `?expense=12`). */
+const idParam = (v: unknown): string | undefined =>
+	typeof v === "string" && v !== ""
+		? v
+		: typeof v === "number"
+			? String(v)
+			: undefined;
+
+export const Route = createFileRoute("/_auth/plan")({
+	// `?expense=<id>` / `?holding=<id>` come from notification pushes and the bell list: open that editor.
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { expense?: string; holding?: string } => ({
+		expense: idParam(search.expense),
+		holding: idParam(search.holding),
+	}),
+	component: PlanPage,
+});
 
 /** Recurring-expense categories, sourced from the single shared taxonomy so budgets stay aligned to spend. */
 const EXPENSE_CATEGORY_OPTIONS = [
@@ -98,6 +120,8 @@ interface RecurringDraft {
 	endDate?: string;
 	/** free text; `null` clears it */
 	paidWith?: string | null;
+	/** push a reminder before each charge; only effective on a dated expense */
+	remind: boolean;
 }
 
 /** A holding as stored (pre-tax rate), plus its monthly return in the current tax mode. */
@@ -204,6 +228,34 @@ function PlanPage() {
 	const ladder = useQuery(orpc.plan.ladder.queryOptions());
 	const wealth = useQuery(orpc.plan.wealth.queryOptions());
 	const recurring = useQuery(orpc.plan.recurring.queryOptions());
+	const investments = useQuery(orpc.plan.investments.queryOptions());
+
+	// Deep links (`/plan?expense=<id>`, `/plan?holding=<id>`): the columns own their editors, so the page
+	// only decides who opens what once the data holding the id has loaded, and clears the param on close.
+	const { expense, holding } = Route.useSearch();
+	const navigate = Route.useNavigate();
+	const clearLink = () => {
+		if (expense || holding) navigate({ search: {}, replace: true });
+	};
+	const expenseFound =
+		expense != null && (recurring.data ?? []).some((e) => e.id === expense);
+	const holdingFound =
+		holding != null && (investments.data ?? []).some((i) => i.id === holding);
+	// a phone shows one column at a time — switch to the one the link points into
+	useEffect(() => {
+		if (expenseFound) setTab("outgoing");
+	}, [expenseFound, setTab]);
+	useEffect(() => {
+		if (holdingFound) setTab("incoming");
+	}, [holdingFound, setTab]);
+	// A link to something deleted: nothing to open, and the stale param shouldn't linger.
+	const expenseGone =
+		expense != null && recurring.data != null && !expenseFound;
+	const holdingGone =
+		holding != null && investments.data != null && !holdingFound;
+	useEffect(() => {
+		if (expenseGone || holdingGone) navigate({ search: {}, replace: true });
+	}, [expenseGone, holdingGone, navigate]);
 
 	// recurring amounts can be foreign; compare/rank in INR so a €/$ sub isn't mis-sized. `today` is what
 	// zeroes an ended expense, so the header totals match the coverage denominator the server computed.
@@ -218,6 +270,10 @@ function PlanPage() {
 	const maxOut = Math.max(1, ...recs.map(monthlyInr));
 	const totalIn = rollups.reduce((s, r) => s + r.monthly, 0);
 	const totalOut = recs.reduce((s, e) => s + monthlyInr(e), 0);
+	// A holding opens from its rollup row; one only in the maturity banner (matured) opens from there.
+	const holdingInRollup =
+		holding != null &&
+		rollups.some((r) => r.members.some((m) => m.id === holding));
 
 	return (
 		<main className="h-full overflow-y-auto">
@@ -247,7 +303,12 @@ function PlanPage() {
 				    with CSS means the phone never fetches the history or mounts recharts at all. */}
 				{desktop && <CoverageHistory />}
 
-				<MaturityAlerts collapsible={!desktop} onDone={invalidate} />
+				<MaturityAlerts
+					collapsible={!desktop}
+					onDone={invalidate}
+					openId={holdingFound && !holdingInRollup ? holding : undefined}
+					onClosed={clearLink}
+				/>
 
 				{!desktop && (
 					<ColumnTabs
@@ -266,6 +327,8 @@ function PlanPage() {
 							total={totalIn}
 							desktop={desktop}
 							onDone={invalidate}
+							openId={holdingInRollup ? holding : undefined}
+							onClosed={clearLink}
 						/>
 					)}
 					{(desktop || tab === "outgoing") && (
@@ -275,6 +338,8 @@ function PlanPage() {
 							total={totalOut}
 							desktop={desktop}
 							onDone={invalidate}
+							openId={expense}
+							onClosed={clearLink}
 						/>
 					)}
 				</div>
@@ -583,13 +648,26 @@ function daysToMaturity(inv: Investment, today: string): number | null {
 function MaturityAlerts({
 	collapsible,
 	onDone,
+	openId,
+	onClosed,
 }: {
 	collapsible: boolean;
 	onDone: () => void;
+	/** a deep link asking for this holding's editor */
+	openId?: string;
+	onClosed: () => void;
 }) {
 	const money = useMoney();
 	const invs = useQuery(orpc.plan.investments.queryOptions());
-	const [editing, setEditing] = useState<string | null>(null);
+	const [editing, setEditing] = useState<string | null>(openId ?? null);
+	useEffect(() => {
+		if (openId) setEditing(openId);
+	}, [openId]);
+	// every way out of the editor also drops a deep link's search param
+	const closeEditor = () => {
+		setEditing(null);
+		onClosed();
+	};
 	const [open, setOpen] = useState(false);
 	const update = useMutation({
 		...orpc.plan.updateInvestment.mutationOptions(),
@@ -763,7 +841,7 @@ function MaturityAlerts({
 
 			<EditorDialog
 				open={editingInv != null}
-				onOpenChange={(o) => !o && setEditing(null)}
+				onOpenChange={(o) => !o && closeEditor()}
 				tone={IN}
 				title={editingInv?.name ?? "Update holding"}
 			>
@@ -773,14 +851,14 @@ function MaturityAlerts({
 						initial={editingInv}
 						pending={update.isPending}
 						submitLabel="Save"
-						onCancel={() => setEditing(null)}
+						onCancel={() => closeEditor()}
 						onDelete={() => {
 							del.mutate({ id: Number(editingInv.id) });
-							setEditing(null);
+							closeEditor();
 						}}
 						onSubmit={(d) => {
 							update.mutate({ id: Number(editingInv.id), ...d });
-							setEditing(null);
+							closeEditor();
 						}}
 					/>
 				)}
@@ -819,6 +897,8 @@ function IncomingColumn({
 	total,
 	desktop,
 	onDone,
+	openId,
+	onClosed,
 }: {
 	rollups: Rollup[];
 	max: number;
@@ -826,8 +906,19 @@ function IncomingColumn({
 	/** md and up: both columns are on screen together. */
 	desktop: boolean;
 	onDone: () => void;
+	/** a deep link asking for this holding's editor */
+	openId?: string;
+	onClosed: () => void;
 }) {
-	const [editing, setEditing] = useState<string | null>(null);
+	const [editing, setEditing] = useState<string | null>(openId ?? null);
+	useEffect(() => {
+		if (openId) setEditing(openId);
+	}, [openId]);
+	// every way out of the editor also drops a deep link's search param
+	const closeEditor = () => {
+		setEditing(null);
+		onClosed();
+	};
 	const [adding, setAdding] = useState(false);
 	const add = useMutation({
 		...orpc.plan.addInvestment.mutationOptions(),
@@ -904,7 +995,7 @@ function IncomingColumn({
 
 			<EditorDialog
 				open={editingInv != null}
-				onOpenChange={(o) => !o && setEditing(null)}
+				onOpenChange={(o) => !o && closeEditor()}
 				tone={IN}
 				title={editingInv?.name ?? "Edit holding"}
 			>
@@ -914,14 +1005,14 @@ function IncomingColumn({
 						initial={editingInv}
 						pending={update.isPending}
 						submitLabel="Save"
-						onCancel={() => setEditing(null)}
+						onCancel={() => closeEditor()}
 						onDelete={() => {
 							del.mutate({ id: Number(editingInv.id) });
-							setEditing(null);
+							closeEditor();
 						}}
 						onSubmit={(d) => {
 							update.mutate({ id: Number(editingInv.id), ...d });
-							setEditing(null);
+							closeEditor();
 						}}
 					/>
 				)}
@@ -1096,6 +1187,8 @@ function OutgoingColumn({
 	total,
 	desktop,
 	onDone,
+	openId,
+	onClosed,
 }: {
 	rows: RecurringExpense[];
 	max: number;
@@ -1103,9 +1196,25 @@ function OutgoingColumn({
 	/** md and up: both columns are on screen together. */
 	desktop: boolean;
 	onDone: () => void;
+	/** a deep link asking for this expense's editor */
+	openId?: string;
+	onClosed: () => void;
 }) {
 	const { rates } = useMoney();
-	const [editing, setEditing] = useState<string | null>(null);
+	const [editing, setEditing] = useState<string | null>(openId ?? null);
+	useEffect(() => {
+		if (openId) setEditing(openId);
+	}, [openId]);
+	// every way out of the editor also drops a deep link's search param
+	const closeEditor = () => {
+		setEditing(null);
+		onClosed();
+	};
+	// The row bell mirrors what the daily run would actually push; no bells until prefs have loaded.
+	const prefs = useQuery(orpc.notifications.prefs.queryOptions()).data;
+	const reminderDays = prefs?.kinds.subscription_due.days ?? 0;
+	const remindersOn =
+		prefs?.enabled === true && prefs.kinds.subscription_due.enabled;
 	const [adding, setAdding] = useState(false);
 	const [bySchedule, setBySchedule] = usePreference("plan.bySchedule");
 	const today = todayISO();
@@ -1170,6 +1279,8 @@ function OutgoingColumn({
 						mirrored={desktop}
 						showSchedule={bySchedule}
 						today={today}
+						reminderOn={remindersOn && hasScheduledReminder(exp, today)}
+						reminderDays={reminderDays}
 						onEdit={() => setEditing(exp.id)}
 					/>
 				))}
@@ -1199,7 +1310,7 @@ function OutgoingColumn({
 
 			<EditorDialog
 				open={editingExp != null}
-				onOpenChange={(o) => !o && setEditing(null)}
+				onOpenChange={(o) => !o && closeEditor()}
 				tone={OUT}
 				title={editingExp?.name ?? "Edit expense"}
 			>
@@ -1211,14 +1322,14 @@ function OutgoingColumn({
 						initial={editingExp}
 						pending={update.isPending}
 						submitLabel="Save"
-						onCancel={() => setEditing(null)}
+						onCancel={() => closeEditor()}
 						onDelete={() => {
 							del.mutate({ id: Number(editingExp.id) });
-							setEditing(null);
+							closeEditor();
 						}}
 						onSubmit={(d) => {
 							update.mutate({ id: Number(editingExp.id), ...d });
-							setEditing(null);
+							closeEditor();
 						}}
 					/>
 				)}
@@ -1282,6 +1393,8 @@ function OutgoingRow({
 	mirrored,
 	showSchedule,
 	today,
+	reminderOn,
+	reminderDays,
 	onEdit,
 }: {
 	exp: RecurringExpense;
@@ -1293,6 +1406,9 @@ function OutgoingRow({
 	/** Reveal the next payment under the name, and treat the list as a timeline. */
 	showSchedule: boolean;
 	today: string;
+	/** a reminder is scheduled for this row (shown as a small bell by the name) */
+	reminderOn: boolean;
+	reminderDays: number;
 	onEdit: () => void;
 }) {
 	const { scale, suffix } = usePlanPeriod();
@@ -1301,6 +1417,7 @@ function OutgoingRow({
 	const days = due ? daysUntil(due, today) : null;
 	// Imminent enough that you'd want to know the balance is there. Not an alarm, just a nudge.
 	const soon = days != null && days <= 7;
+	const reminderDue = reminderOn ? nextPayment(exp, today) : null;
 
 	return (
 		<li
@@ -1347,7 +1464,21 @@ function OutgoingRow({
 				<span
 					className={`block min-w-0 flex-1 ${mirrored ? "text-right" : "text-left"}`}
 				>
-					<span className="block truncate font-medium">{exp.name}</span>
+					<span
+						className={`flex min-w-0 items-center gap-1.5 ${mirrored ? "justify-end" : ""}`}
+					>
+						<span className="truncate font-medium">{exp.name}</span>
+						{reminderDue && (
+							<span
+								role="img"
+								aria-label={reminderLabel(reminderDays, reminderDue)}
+								title={reminderLabel(reminderDays, reminderDue)}
+								className="shrink-0"
+							>
+								<Bell className="size-3 text-muted-foreground" />
+							</span>
+						)}
+					</span>
 					{/* Category and schedule share one line — a second line per row would cost more vertical
 					    space than the dates are worth, and on a phone the list is the whole screen. */}
 					<span className="block truncate text-muted-foreground text-xs">
@@ -1721,6 +1852,7 @@ function ExpenseForm({
 	const [end, setEnd] = useState<string | null>(
 		toISODate(initial?.endDate) ?? "",
 	);
+	const [remind, setRemind] = useState(initial?.remind ?? true);
 
 	function submit(e: FormEvent) {
 		e.preventDefault();
@@ -1733,6 +1865,8 @@ function ExpenseForm({
 			// Always sent, empty included — clearing a date has to be able to erase the stored one.
 			startDate: start ?? "",
 			endDate: end ?? "",
+			// Always sent, so the choice survives the owner adding a start date later.
+			remind,
 		};
 		if (category.trim()) d.category = category.trim();
 		// Always sent, so emptying the field clears what was stored.
@@ -1823,6 +1957,39 @@ function ExpenseForm({
 				<DateInput value={end} onChange={setEnd} min={start || undefined} />
 			</Field>
 		),
+		// A reminder needs a date to count down to, so without a start date the toggle is shown but inert.
+		remind: (
+			<Field key="remind" label="Reminder">
+				<button
+					type="button"
+					onClick={() => setRemind(!remind)}
+					aria-pressed={remind && !!start}
+					disabled={!start}
+					className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-left text-sm transition-colors hover:bg-secondary/40 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
+					style={
+						remind && start
+							? {
+									color: OUT,
+									background: tint(OUT, 10),
+									borderColor: tint(OUT, 35),
+								}
+							: undefined
+					}
+				>
+					{remind && start ? (
+						<Bell className="size-4 shrink-0" />
+					) : (
+						<BellOff className="size-4 shrink-0" />
+					)}
+					<span className="min-w-0">Remind me before this charges</span>
+				</button>
+				{!start && (
+					<span className="text-muted-foreground text-xs">
+						Add a start date to get reminders
+					</span>
+				)}
+			</Field>
+		),
 	};
 	// Read down a single phone column, what it costs and how often come straight after the name.
 	const order: (keyof typeof fields)[] = phone
@@ -1835,6 +2002,7 @@ function ExpenseForm({
 				"currency",
 				"start",
 				"end",
+				"remind",
 			]
 		: [
 				"name",
@@ -1845,6 +2013,7 @@ function ExpenseForm({
 				"cadence",
 				"start",
 				"end",
+				"remind",
 			];
 
 	return (
