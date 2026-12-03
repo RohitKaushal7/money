@@ -74,6 +74,28 @@ describe("openReminders", () => {
 	});
 });
 
+describe("concurrency", () => {
+	test("two overlapping openReminders for a fresh reminder both resolve", async () => {
+		const u = "engine-race";
+		await provisionUserApp(u);
+		const today = istToday();
+		await appDbFor(u)
+			.insert(recurringExpenses)
+			.values({
+				name: "Race",
+				amount: 10,
+				cadence: "monthly",
+				startDate: `2020-01-${addDays(today, 1).slice(8)}`,
+			});
+		const [x, y] = await Promise.all([
+			openReminders(u, today),
+			openReminders(u, today),
+		]);
+		expect(x.map((r) => r.kind)).toContain("subscription_due");
+		expect(y.map((r) => r.kind)).toContain("subscription_due");
+	});
+});
+
 describe("unscheduled", () => {
 	test("lists an undated expense", async () => {
 		const db = appDbFor(uid);

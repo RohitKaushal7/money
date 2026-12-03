@@ -1,3 +1,4 @@
+import { toISODate } from "./dates";
 import { daysUntil, nextPayment } from "./schedule";
 import type { Investment, RecurringExpense } from "./types";
 
@@ -48,7 +49,7 @@ export const KIND_SPECS: Record<NotificationKind, KindSpec> = {
 	},
 	holding_maturing: {
 		kind: "holding_maturing",
-		lifecycle: "date",
+		lifecycle: "fix",
 		defaultDays: 7,
 		direction: "before",
 		label: "Holding maturing",
@@ -208,12 +209,13 @@ export function computeReminders(
 			}
 		}
 
-		if (cfg.subscription_ending.enabled && e.endDate) {
-			const n = daysUntil(e.endDate, today);
+		const endDate = toISODate(e.endDate);
+		if (cfg.subscription_ending.enabled && endDate) {
+			const n = daysUntil(endDate, today);
 			if (n >= 0 && n <= cfg.subscription_ending.days) {
 				out.push({
 					kind: "subscription_ending",
-					key: `subscription_ending:exp:${e.id}:${e.endDate}`,
+					key: `subscription_ending:exp:${e.id}:${endDate}`,
 					lifecycle: "date",
 					title:
 						n === 0
@@ -222,7 +224,7 @@ export function computeReminders(
 								? `${e.name} ends tomorrow`
 								: `${e.name} ends in ${n} days`,
 					amountLabel: label(),
-					dueDate: e.endDate,
+					dueDate: endDate,
 					url,
 				});
 			}
@@ -231,14 +233,15 @@ export function computeReminders(
 
 	for (const h of input.investments) {
 		const url = `/plan?holding=${h.id}`;
+		const maturity = toISODate(h.maturityDate);
 
 		if (
 			cfg.holding_maturing.enabled &&
-			h.maturityDate &&
+			maturity &&
 			h.active !== false &&
 			(h.status ?? "active") === "active"
 		) {
-			const n = daysUntil(h.maturityDate, today);
+			const n = daysUntil(maturity, today);
 			const open =
 				n <= cfg.holding_maturing.days &&
 				n >= (h.actionOnMaturity === "auto_renew" ? 0 : -30);
@@ -246,17 +249,17 @@ export function computeReminders(
 				const value = h.currentValue ?? h.principal;
 				out.push({
 					kind: "holding_maturing",
-					key: `holding_maturing:inv:${h.id}:${h.maturityDate}`,
-					lifecycle: "date",
+					key: `holding_maturing:inv:${h.id}:${maturity}`,
+					lifecycle: "fix",
 					title:
 						n > 0
 							? `${h.name} matures in ${plural(n)}`
-							: `${h.name} matured on ${shortDate(h.maturityDate)} — update it`,
+							: `${h.name} matured on ${shortDate(maturity)} — update it`,
 					amountLabel:
 						value != null
 							? formatAmount(value, h.currency || "INR")
 							: undefined,
-					dueDate: h.maturityDate,
+					dueDate: maturity,
 					url,
 				});
 			}

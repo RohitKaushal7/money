@@ -65,6 +65,18 @@ beforeAll(async () => {
 	await seed("notif-a");
 	await provisionUserApp("notif-c");
 	await seed("notif-c");
+	await provisionUserApp("notif-d");
+	const soon = new Date(`${istToday()}T00:00:00Z`);
+	soon.setUTCDate(soon.getUTCDate() + 3);
+	await appDbFor("notif-d")
+		.insert(investments)
+		.values({
+			name: "FD",
+			type: "fd",
+			incomeClass: "income",
+			valuationSource: "manual",
+			maturityDate: soon.toISOString().slice(0, 10),
+		});
 });
 
 describe("notifications router", () => {
@@ -92,6 +104,18 @@ describe("notifications router", () => {
 		);
 		const after = await a.notifications.list();
 		expect(after.items.map((i) => i.kind)).toEqual(["holding_value_stale"]);
+	});
+
+	test("holding_maturing cannot be dismissed and stays listed", async () => {
+		const d = clientFor("notif-d");
+		const { items } = await d.notifications.list();
+		const m = items.find((i) => i.kind === "holding_maturing");
+		expect(m).toBeDefined();
+		expect((await d.notifications.dismiss({ key: m?.key ?? "" })).ok).toBe(
+			false,
+		);
+		const after = await d.notifications.list();
+		expect(after.items.map((i) => i.kind)).toContain("holding_maturing");
 	});
 
 	test("setPrefs disables a kind and rejects out-of-range days", async () => {

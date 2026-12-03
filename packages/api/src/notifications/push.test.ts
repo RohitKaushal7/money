@@ -13,6 +13,7 @@ process.env.BETTER_AUTH_SECRET = "test-secret-test-secret-test-secret-0123";
 const { createRouterClient } = await import("@orpc/server");
 const { provisionUserApp } = await import("@money/db/migrate");
 const { pushSubscriptions } = await import("@money/db");
+const { sql } = await import("drizzle-orm");
 const { appRouter } = await import("../routers/index");
 const { controlDb, appDbFor } = await import("../db");
 const { sendToUser } = await import("./push");
@@ -42,6 +43,21 @@ async function reset() {
 	await appDbFor(UID).delete(pushSubscriptions);
 }
 const rows = () => appDbFor(UID).select().from(pushSubscriptions);
+
+describe("sendToUser bookkeeping", () => {
+	test("a DB write failing after a successful send still counts as delivered", async () => {
+		await reset();
+		await client.notifications.subscribe(sub("dbfail"));
+		const r = await sendToUser(UID, payload, async () => {
+			await appDbFor(UID).run(
+				sql`ALTER TABLE push_subscriptions RENAME TO ps_x`,
+			);
+			return { ok: true };
+		});
+		await appDbFor(UID).run(sql`ALTER TABLE ps_x RENAME TO push_subscriptions`);
+		expect(r).toEqual({ delivered: 1, failed: 0 });
+	});
+});
 
 describe("sendToUser", () => {
 	test("no subscriptions -> 0/0", async () => {

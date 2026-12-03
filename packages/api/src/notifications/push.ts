@@ -67,19 +67,24 @@ export async function sendToUser(
 			} catch (e) {
 				r = { ok: false, error: e instanceof Error ? e.message : String(e) };
 			}
-			const where = eq(pushSubscriptions.endpoint, s.endpoint);
-			if (r.ok) {
-				await db
-					.update(pushSubscriptions)
-					.set({ lastSuccessAt: new Date(), lastError: null })
-					.where(where);
-			} else if (r.status === 404 || r.status === 410) {
-				await db.delete(pushSubscriptions).where(where);
-			} else {
-				await db
-					.update(pushSubscriptions)
-					.set({ lastError: r.error })
-					.where(where);
+			try {
+				const where = eq(pushSubscriptions.endpoint, s.endpoint);
+				if (r.ok) {
+					await db
+						.update(pushSubscriptions)
+						.set({ lastSuccessAt: new Date(), lastError: null })
+						.where(where);
+				} else if (r.status === 404 || r.status === 410) {
+					await db.delete(pushSubscriptions).where(where);
+				} else {
+					await db
+						.update(pushSubscriptions)
+						.set({ lastError: r.error })
+						.where(where);
+				}
+			} catch (e) {
+				// the push already went out; a bookkeeping failure must not un-count it
+				console.error("[notifications] push bookkeeping failed", e);
 			}
 			return r.ok;
 		}),

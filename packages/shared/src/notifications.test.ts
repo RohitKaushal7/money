@@ -4,6 +4,7 @@ import {
 	formatAmount,
 	hasScheduledReminder,
 	istToday,
+	KIND_SPECS,
 	nextRunAt,
 	resolvePrefs,
 } from "./notifications";
@@ -200,6 +201,22 @@ describe("subscription_ending", () => {
 	});
 });
 
+describe("subscription_ending dates", () => {
+	const e = (endDate: string) =>
+		run("2026-12-04", { recurring: [exp({ endDate })] }).filter(
+			(r) => r.kind === "subscription_ending",
+		);
+	test("DD/MM/YYYY endDate is normalised", () => {
+		expect(e("10/12/2026")[0]?.key).toBe(
+			"subscription_ending:exp:1:2026-12-10",
+		);
+		expect(e("10/12/2026")[0]?.title).toBe("Netflix ends in 6 days");
+	});
+	test("garbage endDate yields no reminder", () => {
+		expect(e("whenever")).toHaveLength(0);
+	});
+});
+
 describe("holding_maturing", () => {
 	const m = (maturityDate: string, o: Partial<Investment> = {}) =>
 		run("2026-12-04", { investments: [inv({ maturityDate, ...o })] });
@@ -216,6 +233,23 @@ describe("holding_maturing", () => {
 		expect(m("2026-11-29", { active: false })).toHaveLength(0);
 		expect(m("2026-12-02", { actionOnMaturity: "auto_renew" })).toHaveLength(0);
 		expect(m("2026-12-06", { actionOnMaturity: "auto_renew" })).toHaveLength(1);
+	});
+	test("is a fix-lifecycle reminder (no dismiss)", () => {
+		expect(m("2026-12-11")[0]?.lifecycle).toBe("fix");
+		expect(KIND_SPECS.holding_maturing.lifecycle).toBe("fix");
+	});
+	test("DD/MM/YYYY maturityDate gets an ISO key and correct title", () => {
+		const r = m("11/12/2026");
+		expect(r[0]?.key).toBe("holding_maturing:inv:h1:2026-12-11");
+		expect(r[0]?.dueDate).toBe("2026-12-11");
+		expect(r[0]?.title).toBe("Bond A matures in 7 days");
+		expect(m("29/11/2026")[0]?.title).toBe(
+			"Bond A matured on 29 Nov — update it",
+		);
+	});
+	test("garbage maturityDate yields no reminder", () => {
+		expect(m("soon")).toHaveLength(0);
+		expect(m("31/02/2026")).toHaveLength(0);
 	});
 	test("amount label prefers currentValue and holding currency", () => {
 		const r = m("2026-12-11", {

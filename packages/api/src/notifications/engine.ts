@@ -154,7 +154,7 @@ export async function openReminders(
 				dismissedAt: null,
 				lastOpenAt: now,
 			};
-			await appDb.insert(notificationLog).values(row);
+			await appDb.insert(notificationLog).values(row).onConflictDoNothing();
 			byKey.set(r.key, row);
 		}
 	}
