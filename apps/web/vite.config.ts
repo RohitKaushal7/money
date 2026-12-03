@@ -25,6 +25,13 @@ export default defineConfig({
 		react(),
 		VitePWA({
 			registerType: "autoUpdate",
+			// Custom worker (src/sw.ts) so it can handle push alongside the precache.
+			strategies: "injectManifest",
+			srcDir: "src",
+			filename: "sw.ts",
+			injectManifest: {
+				globPatterns: ["**/*.{js,css,html,svg,png,ico,webmanifest,woff2}"],
+			},
 			manifest: {
 				name: "money",
 				short_name: "money",
@@ -39,7 +46,7 @@ export default defineConfig({
 				scope: "/",
 			},
 			pwaAssets: { disabled: false, config: true },
-			devOptions: { enabled: true },
+			devOptions: { enabled: true, type: "module" },
 		}),
 	],
 });
