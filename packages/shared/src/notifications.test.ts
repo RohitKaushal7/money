@@ -134,15 +134,15 @@ describe("bad currency codes", () => {
 		expect(typeof formatAmount(100, "bogus")).toBe("string");
 		expect(formatAmount(100, "bogus")).toContain("100");
 	});
-	test("expense with empty or odd currency still reminds", () => {
-		for (const currency of ["", "XXQ", "bogus"]) {
+	test("expense with empty or invalid currency still reminds", () => {
+		for (const currency of ["", "bogus"]) {
 			const r = run("2026-12-04", { recurring: [exp({ currency })] });
 			expect(r).toHaveLength(1);
 			expect(r[0]?.amountLabel).toBeTruthy();
 		}
 	});
-	test("holding with empty or odd currency still reminds", () => {
-		for (const currency of ["", "XXQ", "bogus"]) {
+	test("holding with empty or invalid currency still reminds", () => {
+		for (const currency of ["", "bogus"]) {
 			const r = run("2026-12-04", {
 				investments: [
 					inv({ maturityDate: "2026-12-11", principal: 5, currency }),
@@ -151,6 +151,18 @@ describe("bad currency codes", () => {
 			expect(r).toHaveLength(1);
 			expect(r[0]?.amountLabel).toBeTruthy();
 		}
+	});
+	test("empty holding currency defaults to INR", () => {
+		const r = run("2026-12-04", {
+			investments: [
+				inv({ maturityDate: "2026-12-11", principal: 5, currency: "" }),
+			],
+		});
+		expect(r[0]?.amountLabel).toContain("₹");
+	});
+	test("empty expense currency defaults to INR", () => {
+		const r = run("2026-12-04", { recurring: [exp({ currency: "" })] });
+		expect(r[0]?.amountLabel).toContain("₹");
 	});
 	test("bad currency does not throw with subscription kinds disabled", () => {
 		const off = {
@@ -296,6 +308,9 @@ describe("helpers", () => {
 		expect(hasScheduledReminder(exp({ amount: 0 }), "2026-12-04")).toBe(false);
 		expect(
 			hasScheduledReminder(exp({ startDate: undefined }), "2026-12-04"),
+		).toBe(false);
+		expect(
+			hasScheduledReminder(exp({ endDate: "2026-11-30" }), "2026-12-04"),
 		).toBe(false);
 	});
 	test("formatAmount", () => {

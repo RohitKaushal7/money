@@ -254,7 +254,7 @@ export function computeReminders(
 							: `${h.name} matured on ${shortDate(h.maturityDate)} — update it`,
 					amountLabel:
 						value != null
-							? formatAmount(value, h.currency ?? "INR")
+							? formatAmount(value, h.currency || "INR")
 							: undefined,
 					dueDate: h.maturityDate,
 					url,
