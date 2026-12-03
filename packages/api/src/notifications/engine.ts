@@ -1,0 +1,187 @@
+import {
+	type AppDb,
+	investments,
+	investmentValuationsManual,
+	notificationLog,
+	settings,
+} from "@money/db";
+import type { RecurringExpense } from "@money/shared";
+import {
+	computeReminders,
+	hasScheduledReminder,
+	istToday,
+	KIND_SPECS,
+	type KindPrefs,
+	type NotificationKind,
+	type Reminder,
+	type ReminderInputs,
+} from "@money/shared/notifications";
+import { eq, inArray, lt } from "drizzle-orm";
+import { analyticsReady, withReader } from "../analytics";
+import { appDbFor } from "../db";
+import { listRecurring, toInvestment } from "../routers/plan";
+
+export const KEY_ENABLED = "notifications.enabled";
+export const KEY_PREFS = "notifications.prefs";
+export const KEY_SEEN_AT = "notifications.seen_at";
+
+const PRUNE_AFTER_MS = 90 * 86_400_000;
+
+async function readSetting(appDb: AppDb, key: string): Promise<unknown> {
+	const [row] = await appDb
+		.select()
+		.from(settings)
+		.where(eq(settings.key, key));
+	return row?.value;
+}
+
+export async function writeSetting(
+	appDb: AppDb,
+	key: string,
+	value: unknown,
+): Promise<void> {
+	await appDb
+		.insert(settings)
+		.values({ key, value })
+		.onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+export async function readPrefs(
+	appDb: AppDb,
+): Promise<{ enabled: boolean; prefs: KindPrefs; seenAt: number }> {
+	const [enabled, prefs, seenAt] = await Promise.all([
+		readSetting(appDb, KEY_ENABLED),
+		readSetting(appDb, KEY_PREFS),
+		readSetting(appDb, KEY_SEEN_AT),
+	]);
+	return {
+		enabled: enabled === true,
+		prefs:
+			prefs && typeof prefs === "object" && !Array.isArray(prefs)
+				? (prefs as KindPrefs)
+				: {},
+		seenAt: typeof seenAt === "number" ? seenAt : 0,
+	};
+}
+
+export async function gatherInputs(
+	uid: string,
+	today: string,
+): Promise<ReminderInputs> {
+	const appDb = appDbFor(uid);
+	const [recurring, invRows, valuations] = await Promise.all([
+		listRecurring(appDb),
+		appDb.select().from(investments),
+		appDb.select().from(investmentValuationsManual),
+	]);
+	const newestValued = new Map<string, string>();
+	for (const v of valuations) {
+		const id = String(v.investmentId);
+		const cur = newestValued.get(id);
+		if (!cur || v.asOf > cur) newestValued.set(id, v.asOf);
+	}
+	const invs = invRows.map((r) => {
+		const inv = toInvestment(r);
+		const touched = istToday(new Date(r.updatedAt));
+		const val = newestValued.get(inv.id);
+		return {
+			...inv,
+			lastValuedOn: val && val > touched ? val : touched,
+		};
+	});
+
+	let newestTxnDate: string | null = null;
+	if (analyticsReady(uid)) {
+		const rows = await withReader(uid, (reader) =>
+			reader.query<{ d: string | null }>(
+				"SELECT CAST(max(txn_date) AS VARCHAR) AS d FROM transactions",
+			),
+		);
+		newestTxnDate = rows[0]?.d ?? null;
+	}
+	return { today, recurring, investments: invs, newestTxnDate };
+}
+
+/**
+ * The reminders open right now. Date-kind reminders the owner dismissed are dropped (fix-kinds cannot be
+ * dismissed — they close by fixing the data). Records every open key in notification_log and prunes keys
+ * not open for 90 days.
+ */
+export async function openReminders(
+	uid: string,
+	today: string,
+): Promise<(Reminder & { isNew: boolean })[]> {
+	const appDb = appDbFor(uid);
+	const [{ prefs, seenAt }, inputs] = await Promise.all([
+		readPrefs(appDb),
+		gatherInputs(uid, today),
+	]);
+	const all = computeReminders(inputs, prefs);
+	const now = new Date();
+
+	const logged = all.length
+		? await appDb
+				.select()
+				.from(notificationLog)
+				.where(
+					inArray(
+						notificationLog.key,
+						all.map((r) => r.key),
+					),
+				)
+		: [];
+	const byKey = new Map(logged.map((l) => [l.key, l]));
+
+	for (const r of all) {
+		if (byKey.has(r.key)) {
+			await appDb
+				.update(notificationLog)
+				.set({ lastOpenAt: now })
+				.where(eq(notificationLog.key, r.key));
+		} else {
+			const row = {
+				key: r.key,
+				kind: r.kind,
+				firstSeenAt: now,
+				pushedAt: null,
+				dismissedAt: null,
+				lastOpenAt: now,
+			};
+			await appDb.insert(notificationLog).values(row);
+			byKey.set(r.key, row);
+		}
+	}
+	await appDb
+		.delete(notificationLog)
+		.where(
+			lt(notificationLog.lastOpenAt, new Date(now.getTime() - PRUNE_AFTER_MS)),
+		);
+
+	return all
+		.filter((r) => !(r.lifecycle === "date" && byKey.get(r.key)?.dismissedAt))
+		.map((r) => ({
+			...r,
+			isNew: (byKey.get(r.key)?.firstSeenAt.getTime() ?? 0) > seenAt,
+		}));
+}
+
+/** Active, not-muted, paid expenses that can never remind because they have no start date. */
+export function unscheduled(
+	recurring: RecurringExpense[],
+	today: string = istToday(),
+): { id: string; name: string }[] {
+	return recurring
+		.filter(
+			(e) =>
+				e.active !== false &&
+				e.remind !== false &&
+				e.amount > 0 &&
+				!e.startDate &&
+				!hasScheduledReminder(e, today),
+		)
+		.map((e) => ({ id: e.id, name: e.name }));
+}
+
+export function isDateKind(kind: string): boolean {
+	return KIND_SPECS[kind as NotificationKind]?.lifecycle === "date";
+}

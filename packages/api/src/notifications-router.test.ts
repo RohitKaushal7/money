@@ -1,0 +1,112 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Context } from "./context";
+
+process.env.SKIP_ENV_VALIDATION = "1";
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "money-notif-router-"));
+process.env.BETTER_AUTH_URL = "http://localhost:3000";
+process.env.BETTER_AUTH_SECRET = "test-secret-test-secret-test-secret-0123";
+
+const { createRouterClient } = await import("@orpc/server");
+const { provisionUserApp } = await import("@money/db/migrate");
+const { investments, recurringExpenses } = await import("@money/db");
+const { istToday } = await import("@money/shared/notifications");
+const { sql } = await import("drizzle-orm");
+const { appRouter } = await import("./routers/index");
+const { controlDb, appDbFor } = await import("./db");
+
+function clientFor(uid: string) {
+	return createRouterClient(appRouter, {
+		context: {
+			session: { user: { id: uid } },
+			controlDb: controlDb(),
+			unlockToken: null,
+			via: undefined,
+			batchId: undefined,
+		} as unknown as Context,
+	});
+}
+
+async function seed(uid: string) {
+	const db = appDbFor(uid);
+	const tomorrow = new Date(`${istToday()}T00:00:00Z`);
+	tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+	const day = tomorrow.toISOString().slice(8, 10);
+	await db.insert(recurringExpenses).values({
+		name: "Netflix",
+		amount: 649,
+		cadence: "monthly",
+		startDate: `2020-01-${day}`,
+	});
+	const [inv] = await db
+		.insert(investments)
+		.values({
+			name: "Index fund",
+			type: "equity",
+			incomeClass: "growth",
+			valuationSource: "manual",
+			currentValue: 1000,
+		})
+		.returning();
+	await db.run(
+		sql`UPDATE investments SET updated_at = ${Date.now() - 40 * 86_400_000} WHERE id = ${inv?.id}`,
+	);
+}
+
+beforeAll(async () => {
+	await provisionUserApp("notif-a");
+	await provisionUserApp("notif-b");
+	await seed("notif-a");
+});
+
+describe("notifications router", () => {
+	const a = clientFor("notif-a");
+
+	test("list → markSeen resets newCount", async () => {
+		const first = await a.notifications.list();
+		expect(first.enabled).toBe(false);
+		expect(first.newCount).toBe(2);
+		await a.notifications.markSeen();
+		const second = await a.notifications.list();
+		expect(second.items).toHaveLength(2);
+		expect(second.newCount).toBe(0);
+	});
+
+	test("dismiss removes a date reminder but refuses a fix reminder", async () => {
+		const { items } = await a.notifications.list();
+		const stale = items.find((i) => i.kind === "holding_value_stale");
+		const due = items.find((i) => i.kind === "subscription_due");
+		expect((await a.notifications.dismiss({ key: stale?.key ?? "" })).ok).toBe(
+			false,
+		);
+		expect((await a.notifications.dismiss({ key: due?.key ?? "" })).ok).toBe(
+			true,
+		);
+		const after = await a.notifications.list();
+		expect(after.items.map((i) => i.kind)).toEqual(["holding_value_stale"]);
+	});
+
+	test("setPrefs disables a kind and rejects out-of-range days", async () => {
+		await a.notifications.setPrefs({
+			kind: "holding_value_stale",
+			enabled: false,
+		});
+		expect((await a.notifications.list()).items).toHaveLength(0);
+		const p = await a.notifications.prefs();
+		expect(p.kinds.holding_value_stale.enabled).toBe(false);
+		expect(p.kinds.subscription_due.days).toBe(1);
+		await expect(
+			a.notifications.setPrefs({ kind: "subscription_due", days: 400 }),
+		).rejects.toThrow(/Input validation failed/);
+		await a.notifications.setPrefs({ kind: "subscription_due", days: null });
+		await a.notifications.setEnabled({ enabled: true });
+		expect((await a.notifications.list()).enabled).toBe(true);
+	});
+
+	test("users never see each other's reminders", async () => {
+		const b = clientFor("notif-b");
+		expect((await b.notifications.list()).items).toHaveLength(0);
+	});
+});

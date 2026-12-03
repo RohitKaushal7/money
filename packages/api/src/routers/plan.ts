@@ -27,7 +27,7 @@ import { loadAfterTaxEnabled, loadKpiTaxRate } from "./tax";
 type InvestmentRow = typeof investments.$inferSelect;
 type RecurringRow = typeof recurringExpenses.$inferSelect;
 
-function toInvestment(r: InvestmentRow): Investment {
+export function toInvestment(r: InvestmentRow): Investment {
 	return {
 		id: String(r.id),
 		name: r.name,

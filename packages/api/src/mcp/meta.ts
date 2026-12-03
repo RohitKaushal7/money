@@ -53,6 +53,11 @@ export const MCP_EXCLUDED_ROUTERS = [
 export const MCP_EXCLUDED_PROCEDURES = [
 	"axio.commitImport",
 	"axio.removeImport",
+	"notifications.dismiss",
+	"notifications.markSeen",
+	"notifications.prefs",
+	"notifications.setPrefs",
+	"notifications.setEnabled",
 	"healthCheck",
 	"privateData",
 ] as const;

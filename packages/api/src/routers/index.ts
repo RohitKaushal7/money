@@ -15,6 +15,7 @@ import { importRouter } from "./import";
 import { ingestRouter } from "./ingest";
 import { lockRouter } from "./lock";
 import { networthRouter } from "./networth";
+import { notificationsRouter } from "./notifications";
 import { overridesRouter } from "./overrides";
 import { planRouter } from "./plan";
 import { reconcileRouter } from "./reconcile";
@@ -43,6 +44,7 @@ export const appRouter = {
 	rules: rulesRouter,
 	plan: planRouter,
 	networth: networthRouter,
+	notifications: notificationsRouter,
 	currency: currencyRouter,
 	reconcile: reconcileRouter,
 	overrides: overridesRouter,
