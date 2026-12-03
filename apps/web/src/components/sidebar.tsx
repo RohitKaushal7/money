@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useIsAdmin } from "@/lib/admin";
 import { DESTINATIONS } from "@/lib/nav";
 import { ModeToggle } from "./mode-toggle";
+import { NotificationBell } from "./notifications/bell";
 import { PrivacyToggle } from "./privacy-toggle";
 import UserMenu from "./user-menu";
 
@@ -52,6 +53,7 @@ export function Sidebar() {
 					<UserMenu />
 				</div>
 				<div className="flex items-center gap-2 md:max-lg:flex-col">
+					<NotificationBell />
 					<PrivacyToggle />
 					<ModeToggle />
 				</div>

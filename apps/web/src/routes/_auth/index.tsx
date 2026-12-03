@@ -14,6 +14,11 @@ import { orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_auth/")({
 	component: DashboardPage,
+	// `?notifications=1` is the summary push's target; the layout's NotificationSheet opens on it
+	validateSearch: (search: Record<string, unknown>): { notifications?: 1 } =>
+		search.notifications === 1 || search.notifications === "1"
+			? { notifications: 1 }
+			: {},
 });
 
 function DashboardPage() {

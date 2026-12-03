@@ -2,6 +2,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { BAR_DESTINATIONS, isActive, MORE_PATHS } from "@/lib/nav";
+import { NotificationBell } from "./notifications/bell";
 import { PrivacyToggle } from "./privacy-toggle";
 
 /**
@@ -171,7 +172,10 @@ export function PhoneTopBar() {
 				>
 					{title}
 				</span>
-				<PrivacyToggle variant="bar" />
+				<div className="flex items-center">
+					<NotificationBell variant="bar" />
+					<PrivacyToggle variant="bar" />
+				</div>
 			</div>
 		</header>
 	);

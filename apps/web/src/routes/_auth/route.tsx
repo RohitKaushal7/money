@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 
 import { LockGate, useLockHotkey } from "@/components/lock-screen";
+import { NotificationSheet } from "@/components/notifications/bell";
 import { PhoneTopBar, TabBarNav } from "@/components/phone-nav";
 import { usePrivacyHotkey } from "@/components/privacy-toggle";
 import { Sidebar } from "@/components/sidebar";
@@ -24,6 +25,7 @@ function AuthLayout() {
 		<LockGate>
 			<div className="flex h-dvh">
 				<Sidebar />
+				<NotificationSheet />
 				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 					<PhoneTopBar />
 					{/* named so a page change animates only the page, never the bars around it (index.css) */}
