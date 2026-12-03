@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createContext, UNLOCK_HEADER } from "@money/api/context";
 import { handleMcp } from "@money/api/mcp/handler";
+import { startNotificationScheduler } from "@money/api/notifications/scheduler";
 import { appRouter } from "@money/api/routers/index";
 import { auth } from "@money/auth";
 import { env } from "@money/env/server";
@@ -116,5 +117,8 @@ if (env.NODE_ENV === "production") {
 	app.use("/*", serveStatic({ root: "./apps/web/dist" }));
 	app.get("*", serveStatic({ path: "./apps/web/dist/index.html" }));
 }
+
+// Daily 09:00 IST reminder push. Never in tests; a no-op to import elsewhere.
+if (env.NODE_ENV !== "test") startNotificationScheduler();
 
 export default app;

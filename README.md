@@ -127,6 +127,12 @@ docker compose exec money bun scripts/create-user.ts \
   --email you@example.com --name "Your Name" --admin --password 'choose-a-strong-password'
 ```
 
+### Push notifications
+
+Daily reminder pushes go out at 09:00 IST from the server itself, so they need an always-on server: a host that
+sleeps through 09:00 sends them late, on its next start. On Fly.io set `min_machines_running = 1` so the machine
+is never scaled to zero.
+
 ### Connect Claude Code (optional)
 
 The app can serve an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp` so Claude Code can read and
