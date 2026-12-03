@@ -95,20 +95,28 @@ describe("notifications router", () => {
 	});
 
 	test("setPrefs disables a kind and rejects out-of-range days", async () => {
-		await a.notifications.setPrefs({
-			kind: "holding_value_stale",
+		const c = clientFor("notif-c");
+		const before = await c.notifications.list();
+		expect(before.items.map((i) => i.kind)).toContain("subscription_due");
+		await c.notifications.setPrefs({
+			kind: "subscription_due",
 			enabled: false,
 		});
-		expect((await a.notifications.list()).items).toHaveLength(0);
-		const p = await a.notifications.prefs();
-		expect(p.kinds.holding_value_stale.enabled).toBe(false);
-		expect(p.kinds.subscription_due.days).toBe(1);
+		const kinds = (await c.notifications.list()).items.map((i) => i.kind);
+		expect(kinds).not.toContain("subscription_due");
+		expect(kinds).toContain("holding_value_stale");
+		const p = await c.notifications.prefs();
+		expect(p.kinds.subscription_due.enabled).toBe(false);
+		expect(p.kinds.holding_value_stale.enabled).toBe(true);
 		await expect(
-			a.notifications.setPrefs({ kind: "subscription_due", days: 400 }),
+			c.notifications.setPrefs({ kind: "subscription_due", days: 400 }),
 		).rejects.toThrow(/Input validation failed/);
-		await a.notifications.setPrefs({ kind: "subscription_due", days: null });
-		await a.notifications.setEnabled({ enabled: true });
-		expect((await a.notifications.list()).enabled).toBe(true);
+		await c.notifications.setPrefs({ kind: "subscription_due", days: 5 });
+		expect((await c.notifications.prefs()).kinds.subscription_due.days).toBe(5);
+		await c.notifications.setPrefs({ kind: "subscription_due", days: null });
+		expect((await c.notifications.prefs()).kinds.subscription_due.days).toBe(1);
+		await c.notifications.setEnabled({ enabled: true });
+		expect((await c.notifications.list()).enabled).toBe(true);
 	});
 
 	test("a reminder appearing after markSeen is new", async () => {

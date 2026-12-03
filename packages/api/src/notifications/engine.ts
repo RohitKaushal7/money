@@ -148,7 +148,8 @@ export async function openReminders(
 			const row = {
 				key: r.key,
 				kind: r.kind,
-				firstSeenAt: now,
+				// strictly after seen_at, so a reminder first seen in the same ms as markSeen still reads as new
+				firstSeenAt: new Date(Math.max(now.getTime(), seenAt + 1)),
 				pushedAt: null,
 				dismissedAt: null,
 				lastOpenAt: now,
