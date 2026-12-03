@@ -32,10 +32,9 @@ export const notificationsRouter = {
 			},
 		})
 		.handler(async ({ context }) => {
-			const [{ enabled }, items] = await Promise.all([
-				readPrefs(context.appDb),
-				openReminders(context.uid, istToday()),
-			]);
+			const state = await readPrefs(context.appDb);
+			const { enabled } = state;
+			const items = await openReminders(context.uid, istToday(), state);
 			return {
 				enabled,
 				items,

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 process.env.SKIP_ENV_VALIDATION = "1";
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "money-notif-engine-"));
@@ -14,6 +14,7 @@ const { istToday } = await import("@money/shared/notifications");
 const { eq, sql } = await import("drizzle-orm");
 const { appDbFor } = await import("../db");
 const { openReminders, unscheduled } = await import("./engine");
+const { userDuckdbPath } = await import("@money/analytics");
 const { listRecurring } = await import("../routers/plan");
 
 const uid = "engine-u";
@@ -81,5 +82,27 @@ describe("unscheduled", () => {
 			.values({ name: "Gym", amount: 500, cadence: "monthly" });
 		const list = unscheduled(await listRecurring(db), istToday());
 		expect(list.map((e) => e.name)).toEqual(["Gym"]);
+	});
+});
+
+describe("analytics failures", () => {
+	test("a corrupt analytics file leaves other reminders and no import reminder", async () => {
+		const bad = "engine-bad";
+		await provisionUserApp(bad);
+		const db = appDbFor(bad);
+		const today = istToday();
+		await db.insert(recurringExpenses).values({
+			name: "Netflix",
+			amount: 649,
+			cadence: "monthly",
+			startDate: `2020-01-${addDays(today, 1).slice(8)}`,
+		});
+		const path = userDuckdbPath(process.env.DATA_DIR as string, bad);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, "this is not a duckdb file".repeat(50));
+		const open = await openReminders(bad, today);
+		const kinds = open.map((r) => r.kind);
+		expect(kinds).toContain("subscription_due");
+		expect(kinds).not.toContain("statement_import_due");
 	});
 });

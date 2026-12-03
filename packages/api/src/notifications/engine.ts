@@ -10,9 +10,7 @@ import {
 	computeReminders,
 	hasScheduledReminder,
 	istToday,
-	KIND_SPECS,
 	type KindPrefs,
-	type NotificationKind,
 	type Reminder,
 	type ReminderInputs,
 } from "@money/shared/notifications";
@@ -92,12 +90,19 @@ export async function gatherInputs(
 
 	let newestTxnDate: string | null = null;
 	if (analyticsReady(uid)) {
-		const rows = await withReader(uid, (reader) =>
-			reader.query<{ d: string | null }>(
-				"SELECT CAST(max(txn_date) AS VARCHAR) AS d FROM transactions",
-			),
-		);
-		newestTxnDate = rows[0]?.d ?? null;
+		try {
+			const rows = await withReader(uid, (reader) =>
+				reader.query<{ d: string | null }>(
+					"SELECT CAST(max(txn_date) AS VARCHAR) AS d FROM transactions",
+				),
+			);
+			newestTxnDate = rows[0]?.d ?? null;
+		} catch (e) {
+			// A locked, corrupt or half-built analytics file must not take plan reminders down with it.
+			console.warn(
+				`[notifications] analytics read failed for ${uid}: ${e instanceof Error ? e.message : String(e)}`,
+			);
+		}
 	}
 	return { today, recurring, investments: invs, newestTxnDate };
 }
@@ -110,10 +115,11 @@ export async function gatherInputs(
 export async function openReminders(
 	uid: string,
 	today: string,
+	state?: { prefs: KindPrefs; seenAt: number },
 ): Promise<(Reminder & { isNew: boolean })[]> {
 	const appDb = appDbFor(uid);
 	const [{ prefs, seenAt }, inputs] = await Promise.all([
-		readPrefs(appDb),
+		state ?? readPrefs(appDb),
 		gatherInputs(uid, today),
 	]);
 	const all = computeReminders(inputs, prefs);
@@ -180,8 +186,4 @@ export function unscheduled(
 				!hasScheduledReminder(e, today),
 		)
 		.map((e) => ({ id: e.id, name: e.name }));
-}
-
-export function isDateKind(kind: string): boolean {
-	return KIND_SPECS[kind as NotificationKind]?.lifecycle === "date";
 }

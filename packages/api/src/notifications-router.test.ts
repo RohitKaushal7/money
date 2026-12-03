@@ -29,11 +29,15 @@ function clientFor(uid: string) {
 	});
 }
 
-async function seed(uid: string) {
-	const db = appDbFor(uid);
+function tomorrowDay(): string {
 	const tomorrow = new Date(`${istToday()}T00:00:00Z`);
 	tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-	const day = tomorrow.toISOString().slice(8, 10);
+	return tomorrow.toISOString().slice(8, 10);
+}
+
+async function seed(uid: string) {
+	const db = appDbFor(uid);
+	const day = tomorrowDay();
 	await db.insert(recurringExpenses).values({
 		name: "Netflix",
 		amount: 649,
@@ -59,6 +63,8 @@ beforeAll(async () => {
 	await provisionUserApp("notif-a");
 	await provisionUserApp("notif-b");
 	await seed("notif-a");
+	await provisionUserApp("notif-c");
+	await seed("notif-c");
 });
 
 describe("notifications router", () => {
@@ -103,6 +109,27 @@ describe("notifications router", () => {
 		await a.notifications.setPrefs({ kind: "subscription_due", days: null });
 		await a.notifications.setEnabled({ enabled: true });
 		expect((await a.notifications.list()).enabled).toBe(true);
+	});
+
+	test("a reminder appearing after markSeen is new", async () => {
+		const c = clientFor("notif-c");
+		await c.notifications.setPrefs({ kind: "subscription_due", enabled: true });
+		await c.notifications.list();
+		await c.notifications.markSeen();
+		await appDbFor("notif-c")
+			.insert(recurringExpenses)
+			.values({
+				name: "Spotify",
+				amount: 119,
+				cadence: "monthly",
+				startDate: `2020-01-${tomorrowDay()}`,
+			});
+		const after = await c.notifications.list();
+		const fresh = after.items.filter((i) => i.isNew);
+		expect(fresh.map((i) => i.title)).toEqual([
+			expect.stringContaining("Spotify"),
+		]);
+		expect(after.newCount).toBe(1);
 	});
 
 	test("users never see each other's reminders", async () => {
