@@ -1,4 +1,4 @@
-import { notificationLog } from "@money/db";
+import { notificationLog, pushSubscriptions } from "@money/db";
 import {
 	istToday,
 	KIND_SPECS,
@@ -8,7 +8,7 @@ import {
 } from "@money/shared/notifications";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { protectedProcedure } from "../index";
+import { authedProcedure, protectedProcedure } from "../index";
 import {
 	KEY_ENABLED,
 	KEY_PREFS,
@@ -18,7 +18,17 @@ import {
 	unscheduled,
 	writeSetting,
 } from "../notifications/engine";
+import { sendToUser } from "../notifications/push";
+import { vapidKeys } from "../notifications/vapid";
 import { listRecurring } from "./plan";
+
+const subscriptionSchema = z.object({
+	endpoint: z
+		.url()
+		.refine((u) => u.startsWith("https://"), "endpoint must be https"),
+	keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
+	label: z.string().max(100).optional(),
+});
 
 const kindSchema = z.enum(NOTIFICATION_KINDS);
 
@@ -118,5 +128,91 @@ export const notificationsRouter = {
 		.handler(async ({ context, input }) => {
 			await writeSetting(context.appDb, KEY_ENABLED, input.enabled);
 			return { ok: true as const };
+		}),
+
+	vapidPublicKey: protectedProcedure.handler(() => ({
+		key: vapidKeys()?.publicKey ?? null,
+	})),
+
+	subscribe: protectedProcedure
+		.input(subscriptionSchema)
+		.handler(async ({ context, input }) => {
+			const row = {
+				endpoint: input.endpoint,
+				p256dh: input.keys.p256dh,
+				auth: input.keys.auth,
+				label: input.label ?? null,
+			};
+			await context.appDb
+				.insert(pushSubscriptions)
+				.values(row)
+				.onConflictDoUpdate({
+					target: pushSubscriptions.endpoint,
+					set: { p256dh: row.p256dh, auth: row.auth, label: row.label },
+				});
+			await writeSetting(context.appDb, KEY_ENABLED, true);
+			return { ok: true as const };
+		}),
+
+	unsubscribe: protectedProcedure
+		.input(z.object({ endpoint: z.string().min(1) }))
+		.handler(async ({ context, input }) => {
+			await context.appDb
+				.delete(pushSubscriptions)
+				.where(eq(pushSubscriptions.endpoint, input.endpoint));
+			return { ok: true as const };
+		}),
+
+	devices: protectedProcedure.handler(async ({ context }) => {
+		const rows = await context.appDb.select().from(pushSubscriptions);
+		return rows.map((r) => ({
+			endpoint: r.endpoint,
+			label: r.label,
+			lastSuccessAt: r.lastSuccessAt,
+			lastError: r.lastError,
+		}));
+	}),
+
+	test: protectedProcedure.handler(({ context }) =>
+		sendToUser(context.uid, {
+			title: "Notifications are working",
+			body: "You'll get reminders here.",
+			url: "/",
+			tag: "test",
+		}),
+	),
+
+	// authedProcedure: called by the service worker's pushsubscriptionchange, which can fire while the
+	// PIN lock is engaged. It can only replace an existing row, never add a new device.
+	resubscribe: authedProcedure
+		.input(
+			z.object({
+				oldEndpoint: z.string().min(1),
+				subscription: subscriptionSchema,
+			}),
+		)
+		.handler(async ({ context, input }) => {
+			const [old] = await context.appDb
+				.select()
+				.from(pushSubscriptions)
+				.where(eq(pushSubscriptions.endpoint, input.oldEndpoint));
+			if (!old) return { ok: false };
+			const { endpoint, keys } = input.subscription;
+			await context.appDb
+				.delete(pushSubscriptions)
+				.where(eq(pushSubscriptions.endpoint, input.oldEndpoint));
+			await context.appDb
+				.insert(pushSubscriptions)
+				.values({
+					endpoint,
+					p256dh: keys.p256dh,
+					auth: keys.auth,
+					label: old.label,
+				})
+				.onConflictDoUpdate({
+					target: pushSubscriptions.endpoint,
+					set: { p256dh: keys.p256dh, auth: keys.auth, label: old.label },
+				});
+			return { ok: true };
 		}),
 };

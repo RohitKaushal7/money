@@ -23,10 +23,12 @@
 		"@orpc/zod": "catalog:",
 		"dotenv": "catalog:",
 		"drizzle-orm": "^0.45.2",
+		"web-push": "catalog:",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
 		"@money/config": "workspace:*",
+		"@types/web-push": "catalog:",
 		"hono": "catalog:",
 		"typescript": "catalog:"
 	}

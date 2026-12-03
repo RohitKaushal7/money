@@ -58,6 +58,12 @@ export const MCP_EXCLUDED_PROCEDURES = [
 	"notifications.prefs",
 	"notifications.setPrefs",
 	"notifications.setEnabled",
+	"notifications.vapidPublicKey",
+	"notifications.subscribe",
+	"notifications.unsubscribe",
+	"notifications.devices",
+	"notifications.test",
+	"notifications.resubscribe",
 	"healthCheck",
 	"privateData",
 ] as const;

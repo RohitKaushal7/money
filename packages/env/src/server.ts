@@ -17,6 +17,10 @@ export const env = createEnv({
 		DATA_DIR: z.string().default("data"),
 		// The single owner's user id — read only by the one-time cutover/create-user scripts.
 		OWNER_USER_ID: z.string().optional(),
+		// Web Push (VAPID). Optional: when unset the server generates a pair into `${DATA_DIR}/vapid.json`.
+		VAPID_PUBLIC_KEY: z.string().optional(),
+		VAPID_PRIVATE_KEY: z.string().optional(),
+		VAPID_SUBJECT: z.string().optional(),
 	},
 	runtimeEnv: process.env,
 	skipValidation: !!process.env.SKIP_ENV_VALIDATION,
