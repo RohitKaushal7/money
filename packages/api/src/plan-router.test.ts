@@ -173,3 +173,26 @@ describe("recurring paidWith", () => {
 		expect(nulled?.paidWith).toBeUndefined();
 	});
 });
+
+describe("plan recurring remind", () => {
+	test("defaults to true, can be switched off, and a partial edit keeps it", async () => {
+		const added = await client.plan.addRecurring({
+			name: "Remind probe",
+			amount: 100,
+		});
+		expect(added.remind).toBe(true);
+
+		const off = await client.plan.updateRecurring({
+			id: Number(added.id),
+			remind: false,
+		});
+		expect(off?.remind).toBe(false);
+
+		const priced = await client.plan.updateRecurring({
+			id: Number(added.id),
+			amount: 150,
+		});
+		expect(priced?.amount).toBe(150);
+		expect(priced?.remind).toBe(false);
+	});
+});

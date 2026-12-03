@@ -85,6 +85,8 @@ export const recurringExpenses = sqliteTable("recurring_expenses", {
 	source: text("source").notNull().default("manual"),
 	/** what it is paid with, free text as the owner writes it: a card's name, "UPI AutoPay", "Auto-debit"… */
 	paidWith: text("paid_with"),
+	/** false = never send due/ending reminders for this expense */
+	remind: integer("remind", { mode: "boolean" }).default(true).notNull(),
 	notes: text("notes"),
 	...timestamps,
 });

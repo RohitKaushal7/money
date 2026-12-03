@@ -100,6 +100,7 @@ function toRecurring(r: RecurringRow): RecurringExpense {
 		endDate: r.endDate ?? undefined,
 		source: (r.source as RecurringExpense["source"]) ?? undefined,
 		paidWith: r.paidWith ?? undefined,
+		remind: r.remind,
 	};
 }
 
@@ -167,6 +168,7 @@ const recurringInput = z.object({
 		.nullable()
 		.transform((s) => s || null)
 		.optional(),
+	remind: z.boolean().optional(),
 });
 
 // The monthly default belongs to *adding* an expense only. Zod applies `.default()` even under
@@ -208,7 +210,8 @@ const RECURRING_FIELDS = [
 	"`startDate` / `endDate` (a real date as YYYY-MM-DD; an empty string clears it; the expense only counts between them);",
 	"`active` (false stops it counting without deleting it);",
 	"`source` (manual | seeded);",
-	'`paidWith` (what it is paid with, free text as the owner writes it — a card\'s name such as "HDFC Swiggy", or "UPI AutoPay", "Auto-debit"; reuse the exact spelling plan_recurring already shows; empty or null clears it).',
+	'`paidWith` (what it is paid with, free text as the owner writes it — a card\'s name such as "HDFC Swiggy", or "UPI AutoPay", "Auto-debit"; reuse the exact spelling plan_recurring already shows; empty or null clears it);',
+	"`remind` (boolean; false = never send reminders for this expense; default true).",
 ].join(" ");
 
 /** Today as YYYY-MM-DD (server clock) — drives auto-expiry of matured holdings. */
@@ -324,7 +327,7 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), and `paidWith` (what it is paid with, free text: a card's name, \"UPI AutoPay\"…). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
+					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), `paidWith` (what it is paid with, free text: a card's name, \"UPI AutoPay\"…) and `remind` (boolean; false = no reminders for this expense; default true). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
 			},
 		})
 		.handler(({ context }) => listRecurring(context.appDb)),

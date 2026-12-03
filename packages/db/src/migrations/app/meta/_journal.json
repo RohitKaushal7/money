@@ -99,6 +99,13 @@
       "when": 1794810301406,
       "tag": "0013_drop_payment_method",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796326431028,
+      "tag": "0014_daily_arachne",
+      "breakpoints": true
     }
   ]
 }
