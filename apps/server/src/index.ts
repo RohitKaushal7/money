@@ -110,10 +110,22 @@ app.use("/*", async (c, next) => {
 	await next();
 });
 
+const NO_CACHE_PATHS = new Set([
+	"/sw.js",
+	"/registerSW.js",
+	"/manifest.webmanifest",
+]);
+
 // In production this same container serves the built web SPA (single origin — see the deploy setup).
 // The API middleware above already returns for /rpc, /api-reference, and /api/auth/*; everything else is
 // either a static asset or a client-side route, so any unmatched path falls back to index.html.
 if (env.NODE_ENV === "production") {
+	// The worker and its bootstrap must never be served stale by a browser or CDN (Cloudflare caches .js for
+	// hours by default), or a fixed worker can't replace a broken one.
+	app.use("/*", async (c, next) => {
+		await next();
+		if (NO_CACHE_PATHS.has(c.req.path)) c.header("Cache-Control", "no-cache");
+	});
 	app.use("/*", serveStatic({ root: "./apps/web/dist" }));
 	app.get("*", serveStatic({ path: "./apps/web/dist/index.html" }));
 }

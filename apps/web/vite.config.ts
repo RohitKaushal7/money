@@ -30,7 +30,9 @@ export default defineConfig({
 			srcDir: "src",
 			filename: "sw.ts",
 			injectManifest: {
-				globPatterns: ["**/*.{js,css,html,svg,png,ico,webmanifest,woff2}"],
+				// No webmanifest here: the plugin adds manifest.webmanifest itself, and a second entry for it stops
+				// the worker from starting at all.
+				globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
 			},
 			manifest: {
 				name: "money",

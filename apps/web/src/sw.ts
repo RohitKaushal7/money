@@ -9,6 +9,7 @@ import {
 	precacheAndRoute,
 } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
+import { uniquePrecacheEntries } from "./lib/precache";
 
 declare const self: ServiceWorkerGlobalScope & {
 	__WB_MANIFEST: Array<string | { url: string; revision: string | null }>;
@@ -26,7 +27,7 @@ type PushPayload = { title: string; body: string; url: string; tag: string };
 self.skipWaiting();
 clientsClaim();
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+precacheAndRoute(uniquePrecacheEntries(self.__WB_MANIFEST));
 registerRoute(
 	new NavigationRoute(createHandlerBoundToURL("index.html"), {
 		denylist: [/^\/rpc/, /^\/api/, /^\/mcp/, /^\/healthz/, /^\/\.well-known\//],
