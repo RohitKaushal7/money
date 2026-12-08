@@ -8,6 +8,7 @@ import { usePrivacyHotkey } from "@/components/privacy-toggle";
 import { Sidebar } from "@/components/sidebar";
 import { requireSession } from "@/lib/session";
 import { navigateTarget } from "@/lib/sw-navigate";
+import { useLayoutGuard } from "@/lib/use-layout";
 
 export const Route = createFileRoute("/_auth")({
 	component: AuthLayout,
@@ -36,6 +37,7 @@ function AuthLayout() {
 	}, [router]);
 	usePrivacyHotkey();
 	useLockHotkey();
+	useLayoutGuard();
 	return (
 		<LockGate>
 			<div className="flex h-dvh">

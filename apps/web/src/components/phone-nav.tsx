@@ -1,7 +1,10 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Ellipsis } from "lucide-react";
 import { useEffect, useState } from "react";
+import { TAB_ORDER, TAB_PATH } from "@/lib/layout";
 import { BAR_DESTINATIONS, isActive, MORE_PATHS } from "@/lib/nav";
+import { useLayout } from "@/lib/use-layout";
+import { LayoutSwitch } from "./layout-switch";
 import { NotificationBell } from "./notifications/bell";
 import { PrivacyToggle } from "./privacy-toggle";
 
@@ -19,13 +22,21 @@ import { PrivacyToggle } from "./privacy-toggle";
  */
 export function TabBarNav() {
 	const pathname = useRouterState({ select: (s) => s.location.pathname });
+	const layout = useLayout();
+	// The phone's layout decides which tabs earn a slot; More always keeps its own, as the way back to
+	// Settings. With a single tab there is nothing to switch between, so the bar steps aside entirely.
+	if (layout.single) return null;
+	const shown = BAR_DESTINATIONS.filter((d) => {
+		const key = TAB_ORDER.find((k) => TAB_PATH[k] === d.to);
+		return key == null || layout.tabs[key];
+	});
 	return (
 		<div className="shrink-0 px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
 			<nav
 				aria-label="Main"
 				className="flex h-16 items-stretch justify-between rounded-[2rem] border border-border bg-card/95 px-1 shadow-[0_10px_30px_rgb(0_0_0/0.18)] backdrop-blur-xl"
 			>
-				{BAR_DESTINATIONS.map(({ to, label, icon: Icon }) => {
+				{shown.map(({ to, label, icon: Icon }) => {
 					const active = isActive(to, pathname);
 					return (
 						<Link
@@ -87,6 +98,7 @@ export function PhoneTopBar() {
 	const underMore = MORE_PATHS.some(
 		(p) => pathname === p || pathname.startsWith(`${p}/`),
 	);
+	const layout = useLayout();
 
 	useEffect(() => {
 		const pane = document.querySelector<HTMLElement>("[data-page-pane]");
@@ -133,8 +145,21 @@ export function PhoneTopBar() {
 		};
 	}, []);
 
+	// With no tab bar (a one-tab layout), More is reached from the top bar, and More itself needs a way back.
 	const backTarget =
-		back ?? (underMore ? { to: "/more", label: "More" } : null);
+		back ??
+		(underMore
+			? { to: "/more", label: "More" }
+			: layout.single && pathname === "/more"
+				? {
+						to: layout.start,
+						label:
+							layout.start === "/plan" && !layout.investments
+								? "Subscriptions"
+								: (BAR_DESTINATIONS.find((d) => d.to === layout.start)?.label ??
+									"Back"),
+					}
+				: null);
 
 	return (
 		<header
@@ -173,8 +198,18 @@ export function PhoneTopBar() {
 					{title}
 				</span>
 				<div className="flex items-center">
+					<LayoutSwitch />
 					<NotificationBell variant="bar" />
 					<PrivacyToggle variant="bar" />
+					{layout.single && !underMore && pathname !== "/more" && (
+						<Link
+							to="/more"
+							aria-label="More"
+							className="pressable flex size-11 items-center justify-center rounded-full text-muted-foreground"
+						>
+							<Ellipsis className="size-[1.2rem]" />
+						</Link>
+					)}
 				</div>
 			</div>
 		</header>

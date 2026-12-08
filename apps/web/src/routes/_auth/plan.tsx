@@ -37,6 +37,7 @@ import { usePlanPeriod } from "@/lib/period";
 import { platformLabel, platformsOf } from "@/lib/platforms";
 import { usePreference } from "@/lib/preferences";
 import { reminderLabel } from "@/lib/reminder-label";
+import { useLayout } from "@/lib/use-layout";
 import { orpc } from "@/utils/orpc";
 
 /** A search value that arrives as a string (typed URL) or a number (router-parsed `?expense=12`). */
@@ -172,7 +173,12 @@ function PlanPage() {
 
 	const money = useMoney();
 	const desktop = useIsDesktop();
-	const [tab, setTab] = usePreference("plan.tab");
+	// A phone layout can switch investments off: then this page is only the recurring expenses — no coverage,
+	// no holdings, no Incoming/Outgoing switch — and in a one-tab layout it is simply "Subscriptions".
+	const layout = useLayout();
+	const invest = layout.investments;
+	const [storedTab, setTab] = usePreference("plan.tab");
+	const tab = invest ? storedTab : "outgoing";
 	const ladder = useQuery(orpc.plan.ladder.queryOptions());
 	const wealth = useQuery(orpc.plan.wealth.queryOptions());
 	const recurring = useQuery(orpc.plan.recurring.queryOptions());
@@ -194,8 +200,9 @@ function PlanPage() {
 		if (expenseFound) setTab("outgoing");
 	}, [expenseFound, setTab]);
 	useEffect(() => {
-		if (holdingFound) setTab("incoming");
-	}, [holdingFound, setTab]);
+		// With investments hidden on this phone there is no holding to show; leave the saved tab alone.
+		if (holdingFound && invest) setTab("incoming");
+	}, [holdingFound, invest, setTab]);
 	// A link to something deleted: nothing to open, and the stale param shouldn't linger.
 	const expenseGone =
 		expense != null && recurring.data != null && !expenseFound;
@@ -248,9 +255,13 @@ function PlanPage() {
 			    sections sit tighter: the coverage number and the first rows of the list fit the first screen. */}
 			<div className="mx-auto flex max-w-5xl flex-col gap-5 px-4 pt-3 pb-8 sm:px-8 sm:py-14 md:gap-8">
 				<header className="flex flex-col gap-1">
-					<h1 className="font-display font-medium text-3xl tracking-tight">
-						Plan
-					</h1>
+					<div className="flex items-end justify-between gap-3">
+						<h1 className="font-display font-medium text-3xl tracking-tight">
+							{layout.single && !invest ? "Subscriptions" : "Plan"}
+						</h1>
+						{/* The Incoming/Outgoing switch carries the totals; without it, the total sits up here. */}
+						{!invest && <TotalButton total={totalOut} tone={OUT} side="out" />}
+					</div>
 					{/* Two lines of explanation the owner has read before; on a phone they push the list down. */}
 					<p className="text-muted-foreground max-md:hidden">
 						Passive income you expect vs the recurring life it has to cover —
@@ -260,25 +271,29 @@ function PlanPage() {
 
 				{/* On a phone these two collapse to a single summary line each, so the lists — the thing you
 				    actually came to read — are on screen without scrolling past context you already know. */}
-				<LadderCard
-					ladder={ladder.data as Ladder | undefined}
-					collapsible={!desktop}
-				/>
+				{invest && (
+					<LadderCard
+						ladder={ladder.data as Ladder | undefined}
+						collapsible={!desktop}
+					/>
+				)}
 
 				{/* The trend chart is a desktop affordance: a 12-month dual-axis plot squeezed into 375px is
 				    unreadable, and it is the heaviest thing on the page. Branching here rather than hiding it
 				    with CSS means the phone never fetches the history or mounts recharts at all. */}
 				{desktop && <CoverageHistory />}
 
-				<MaturityAlerts
-					collapsible={!desktop}
-					expenses={totalOut}
-					onDone={invalidate}
-					openId={owner === "banner" ? holding : undefined}
-					onClosed={clearLink}
-				/>
+				{invest && (
+					<MaturityAlerts
+						collapsible={!desktop}
+						expenses={totalOut}
+						onDone={invalidate}
+						openId={owner === "banner" ? holding : undefined}
+						onClosed={clearLink}
+					/>
+				)}
 
-				{!desktop && (
+				{!desktop && invest && (
 					<ColumnTabs
 						tab={tab}
 						onChange={setTab}
@@ -288,7 +303,7 @@ function PlanPage() {
 				)}
 
 				<div className="grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-2">
-					{(desktop || tab === "incoming") && (
+					{invest && (desktop || tab === "incoming") && (
 						<IncomingColumn
 							rollups={rollups}
 							max={maxIn}

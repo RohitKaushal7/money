@@ -11,6 +11,7 @@ import {
 	Download,
 	KeyRound,
 	RefreshCw,
+	Smartphone,
 	UserRound,
 } from "lucide-react";
 import { useState } from "react";
@@ -27,6 +28,7 @@ import {
 import { AccountTab } from "@/components/settings/account-tab";
 import { ClaudeTab } from "@/components/settings/claude-tab";
 import { DataTab } from "@/components/settings/data-tab";
+import { LayoutTab } from "@/components/settings/layout-tab";
 import { NotificationsTab } from "@/components/settings/notifications-tab";
 import { SecurityTab } from "@/components/settings/security-tab";
 import { TabBar } from "@/components/tab-bar";
@@ -36,6 +38,7 @@ import { orpc } from "@/utils/orpc";
 
 const TABS = [
 	{ key: "money", label: "Money" },
+	{ key: "layout", label: "On this phone" },
 	{ key: "security", label: "Security" },
 	{ key: "notifications", label: "Notifications" },
 	{ key: "account", label: "Account" },
@@ -47,6 +50,7 @@ type Tab = (typeof TABS)[number]["key"];
 
 const ICON: Record<Tab, typeof Coins> = {
 	money: Coins,
+	layout: Smartphone,
 	security: KeyRound,
 	notifications: Bell,
 	account: UserRound,
@@ -56,6 +60,7 @@ const ICON: Record<Tab, typeof Coins> = {
 
 const BLURB: Record<Tab, string> = {
 	money: "How every figure is converted, taxed, and shown.",
+	layout: "Which tabs this phone shows, and whether it shows investments.",
 	security: "Your password, and who can see the screen.",
 	notifications: "Reminders on this device, and which ones you get.",
 	account: "Who you are, and where you're signed in.",
@@ -94,7 +99,8 @@ function SettingsPage() {
 				</header>
 
 				<TabBar
-					tabs={TABS}
+					// A phone's layout is edited on the phone; the wide screen always shows everything.
+					tabs={TABS.filter((t) => t.key !== "layout" || tab === "layout")}
 					active={tab}
 					onSelect={(next) => navigate({ search: { tab: next } })}
 				/>
@@ -114,6 +120,7 @@ function TabContent({ tab }: { tab: Tab }) {
 					<TaxKpi />
 				</>
 			)}
+			{tab === "layout" && <LayoutTab />}
 			{tab === "security" && <SecurityTab />}
 			{tab === "notifications" && <NotificationsTab />}
 			{tab === "account" && <AccountTab />}

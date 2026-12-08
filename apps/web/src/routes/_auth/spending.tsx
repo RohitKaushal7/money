@@ -20,6 +20,7 @@ import { SpendingHistory } from "@/components/spending/spending-history";
 import { TabBar } from "@/components/tab-bar";
 import { useMoney } from "@/lib/currency";
 import { formatDate, formatMonth } from "@/lib/format";
+import { useLayout } from "@/lib/use-layout";
 import { orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_auth/spending")({
@@ -31,7 +32,14 @@ const IN = "var(--covered)"; // spending falling / under budget = the colour of 
 
 function SpendingPage() {
 	const [range, setRange] = useState<DateRange>(() => resolveRange("last-24m"));
-	const [tab, setTab] = useState<"overview" | "flow" | "explorer">("overview");
+	const [picked, setTab] = useState<"overview" | "flow" | "explorer">(
+		"overview",
+	);
+	// Flow draws passive income and what goes into investments, so a phone layout without investments
+	// doesn't offer it (and falls back to Overview if it was open when the layout changed).
+	const { investments } = useLayout();
+	const tabs = investments ? TABS : TABS.filter((t) => t.key !== "flow");
+	const tab = !investments && picked === "flow" ? "overview" : picked;
 	const q = useQuery(
 		orpc.spending.overview.queryOptions({
 			input: { from: range.from, to: range.to },
@@ -60,7 +68,7 @@ function SpendingPage() {
 					<DateRangePicker defaultPreset="last-24m" onChange={setRange} />
 				</header>
 
-				<TabBar tabs={TABS} active={tab} onSelect={setTab} />
+				<TabBar tabs={tabs} active={tab} onSelect={setTab} />
 
 				{tab === "overview" && (
 					<>
@@ -209,6 +217,7 @@ function LevelStrip({
 	insights: SpendingInsights;
 }) {
 	const { fmt } = useMoney();
+	const { investments } = useLayout();
 	const ladder = useQuery(orpc.plan.ladder.queryOptions());
 	const passive = (ladder.data as CoverageLadder | undefined)?.total.income;
 	const planRatio = (ladder.data as CoverageLadder | undefined)?.total.ratio;
@@ -284,7 +293,7 @@ function LevelStrip({
 					</Figure>
 				)}
 
-				{actualRatio != null && passive != null && (
+				{investments && actualRatio != null && passive != null && (
 					<Figure
 						label="Covered by passive income"
 						value={`${actualRatio.toFixed(2)}×`}

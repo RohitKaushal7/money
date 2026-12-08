@@ -1,14 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Eye, Lock, LogOut, Moon } from "lucide-react";
+import {
+	ChevronRight,
+	Eye,
+	Lock,
+	LogOut,
+	Moon,
+	Smartphone,
+} from "lucide-react";
 import { IconTile, ListGroup, Switch } from "@/components/list-group";
 import { useTheme } from "@/components/theme-provider";
 import { useIsAdmin } from "@/lib/admin";
 import { authClient } from "@/lib/auth-client";
+import { isHidden, PRESETS } from "@/lib/layout";
 import { closeLock } from "@/lib/lock";
 import { DESTINATIONS, type Destination } from "@/lib/nav";
 import { usePreference } from "@/lib/preferences";
 import { signOutAndClear } from "@/lib/session";
+import { useLayout } from "@/lib/use-layout";
 import { client, orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_auth/more")({
@@ -23,9 +32,13 @@ export const Route = createFileRoute("/_auth/more")({
  */
 function MorePage() {
 	const isAdmin = useIsAdmin() === true;
+	const layout = useLayout();
 	const pages = (group: Destination["moreGroup"]) =>
 		DESTINATIONS.filter(
-			(d) => d.moreGroup === group && (!d.adminOnly || isAdmin),
+			(d) =>
+				d.moreGroup === group &&
+				(!d.adminOnly || isAdmin) &&
+				!(layout.phone && isHidden(d.to, layout)),
 		);
 
 	return (
@@ -35,14 +48,17 @@ function MorePage() {
 					More
 				</h1>
 
-				<ListGroup label="Your money">
-					{pages("money").map((d) => (
-						<NavRow key={d.to} dest={d} />
-					))}
-				</ListGroup>
+				{pages("money").length > 0 && (
+					<ListGroup label="Your money">
+						{pages("money").map((d) => (
+							<NavRow key={d.to} dest={d} />
+						))}
+					</ListGroup>
+				)}
 
 				<ListGroup label="Preferences">
 					<PrivacyRow />
+					{layout.phone && <LayoutRow />}
 					<ThemeRow />
 					<LockRow />
 				</ListGroup>
@@ -102,6 +118,34 @@ function PrivacyRow() {
 			</span>
 			<Switch on={hidden} />
 		</button>
+	);
+}
+
+/** Which layout this phone is on, and the way into editing it. */
+function LayoutRow() {
+	const { id } = useLayout();
+	const label =
+		id === "custom"
+			? "Custom"
+			: (PRESETS[id as keyof typeof PRESETS]?.label ?? "");
+	return (
+		<Link
+			to="/settings"
+			search={{ tab: "layout" }}
+			className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors active:bg-secondary/70"
+		>
+			<IconTile>
+				<Smartphone className="size-[1.125rem]" />
+			</IconTile>
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="text-base">On this phone</span>
+				<span className="truncate text-muted-foreground text-sm">
+					Which tabs show, and investments
+				</span>
+			</span>
+			<span className="text-muted-foreground">{label}</span>
+			<ChevronRight className="size-5 shrink-0 text-muted-foreground/70" />
+		</Link>
 	);
 }
 

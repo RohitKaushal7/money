@@ -10,6 +10,7 @@ import {
 	DateRangePicker,
 	resolveRange,
 } from "@/components/date-range-picker";
+import { useLayout } from "@/lib/use-layout";
 import { orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_auth/")({
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/_auth/")({
 });
 
 function DashboardPage() {
+	const layout = useLayout();
 	const ladder = useQuery(orpc.plan.ladder.queryOptions());
 	const coverageHistory = useQuery(orpc.plan.coverageHistory.queryOptions());
 	const status = useQuery(orpc.analytics.status.queryOptions());
@@ -55,25 +57,30 @@ function DashboardPage() {
 					total={summary.data?.transactions ?? 0}
 				/>
 
-				{/* THE PLAN — the north-star KPI, driven by your investments + recurring expenses */}
-				{ladder.isLoading ? (
-					<HeroSkeleton />
-				) : planEmpty ? (
-					<PlanEmpty />
-				) : cov ? (
-					<CoverageHero
-						interest={cov.total.income}
-						expenses={cov.expenses}
-						ratio={cov.total.ratio}
-						history={(coverageHistory.data ?? []).flatMap((p) =>
-							p.total.ratio == null
-								? []
-								: [{ month: p.month, ratio: p.total.ratio }],
-						)}
-					/>
-				) : null}
+				{/* THE PLAN — the north-star KPI. A phone layout with investments off hides it: passive income is
+				    exactly what that layout keeps off screen. */}
+				{layout.investments && (
+					<>
+						{ladder.isLoading ? (
+							<HeroSkeleton />
+						) : planEmpty ? (
+							<PlanEmpty />
+						) : cov ? (
+							<CoverageHero
+								interest={cov.total.income}
+								expenses={cov.expenses}
+								ratio={cov.total.ratio}
+								history={(coverageHistory.data ?? []).flatMap((p) =>
+									p.total.ratio == null
+										? []
+										: [{ month: p.month, ratio: p.total.ratio }],
+								)}
+							/>
+						) : null}
 
-				<hr className="border-border" />
+						<hr className="border-border" />
+					</>
+				)}
 
 				{/* ACTUALS — what actually happened, from your SBI statement */}
 				<section className="flex flex-col gap-8">

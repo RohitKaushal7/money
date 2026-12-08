@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { EVERYTHING, type Layout, type LayoutId } from "./layout";
 
 /**
  * Client-side preferences, persisted to localStorage.
@@ -27,6 +28,10 @@ const DEFAULTS = {
 	"plan.tab": "outgoing" as "incoming" | "outgoing",
 	/** Plan: how the recurring-expense list is ordered — biggest first, next due, or by name. */
 	"plan.sort": "size" as "size" | "due" | "name",
+	/** Phone layout: which one this device shows (see lib/layout.ts). The desktop ignores it. */
+	"layout.id": "everything" as LayoutId,
+	/** Phone layout: the owner's own mix, what `layout.id: "custom"` stands for. */
+	"layout.custom": EVERYTHING as Layout,
 	/** Axio explorer: how finely to bucket time. */
 	"explorer.granularity": "month" as "month" | "quarter" | "year",
 	/** Axio explorer: which chart shape. */
