@@ -59,6 +59,8 @@ export const investments = sqliteTable("investments", {
 	terms: text("terms", { mode: "json" }),
 	active: integer("active", { mode: "boolean" }).default(true).notNull(),
 	notes: text("notes"),
+	/** picked identity colour, an `ItemColor` key from @money/shared; null = dealt from the name */
+	color: text("color"),
 	...timestamps,
 });
 
@@ -88,6 +90,8 @@ export const recurringExpenses = sqliteTable("recurring_expenses", {
 	/** false = never send due/ending reminders for this expense */
 	remind: integer("remind", { mode: "boolean" }).default(true).notNull(),
 	notes: text("notes"),
+	/** picked identity colour, an `ItemColor` key from @money/shared; null = dealt from the name */
+	color: text("color"),
 	...timestamps,
 });
 

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { daysUntil, estimatedPaid, nextPayment } from "./schedule";
+import {
+	daysUntil,
+	estimatedPaid,
+	nextPayment,
+	paymentsSoFar,
+} from "./schedule";
 import type { RecurringExpense } from "./types";
 
 function exp(partial: Partial<RecurringExpense>): RecurringExpense {
@@ -194,5 +199,26 @@ describe("estimatedPaid", () => {
 
 	test("is zero without a start date — there is nothing to count from", () => {
 		expect(estimatedPaid(exp({ amount: 500 }), "2026-08-18")).toBe(0);
+	});
+});
+
+describe("paymentsSoFar", () => {
+	test("counts payments, the first included", () => {
+		expect(
+			paymentsSoFar(
+				exp({ amount: 1500, cadence: "yearly", startDate: "2022-11-15" }),
+				"2026-08-18",
+			),
+		).toBe(4);
+	});
+
+	test("is zero undated or not yet started", () => {
+		expect(paymentsSoFar(exp({ amount: 500 }), "2026-08-18")).toBe(0);
+		expect(
+			paymentsSoFar(
+				exp({ amount: 500, cadence: "monthly", startDate: "2026-12-01" }),
+				"2026-08-18",
+			),
+		).toBe(0);
 	});
 });

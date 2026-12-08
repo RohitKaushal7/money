@@ -124,6 +124,10 @@ export interface Investment {
 	/** ISO 4217 code the monetary fields are stored in (default INR); normalised to INR for aggregate math */
 	currency?: string;
 	status?: InvestmentStatus;
+	/** a line under the name ("Max Life Smart Secure Plus"), free text */
+	notes?: string;
+	/** picked identity colour (an `ItemColor` key); absent = dealt from the name */
+	color?: string;
 }
 
 /** A committed recurring outflow — the KPI denominator (ADR-0011). One-off spend does NOT belong here. */
@@ -146,6 +150,10 @@ export interface RecurringExpense {
 	paidWith?: string;
 	/** false = never remind about this expense; absent = true */
 	remind?: boolean;
+	/** a line under the name ("Max 5x plan", "2BHK"), free text */
+	notes?: string;
+	/** picked identity colour (an `ItemColor` key); absent = dealt from the name */
+	color?: string;
 }
 
 /** XIRR + totals for one investment (computed over its cashflows + current value as the final flow). */

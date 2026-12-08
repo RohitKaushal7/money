@@ -196,3 +196,54 @@ describe("plan recurring remind", () => {
 		expect(priced?.remind).toBe(false);
 	});
 });
+
+describe("plan notes and colour", () => {
+	test("an expense keeps a note and a picked colour; a partial edit leaves both; null clears", async () => {
+		const exp = await client.plan.addRecurring({
+			name: "Claude Max",
+			amount: 100,
+			notes: "  Max 5x plan ",
+			color: "plum",
+		});
+		expect(exp.notes).toBe("Max 5x plan");
+		expect(exp.color).toBe("plum");
+
+		const priced = await client.plan.updateRecurring({
+			id: Number(exp.id),
+			amount: 200,
+		});
+		expect(priced?.notes).toBe("Max 5x plan");
+		expect(priced?.color).toBe("plum");
+
+		const cleared = await client.plan.updateRecurring({
+			id: Number(exp.id),
+			notes: "",
+			color: null,
+		});
+		expect(cleared?.notes).toBeUndefined();
+		expect(cleared?.color).toBeUndefined();
+	});
+
+	test("a colour the app doesn't know is refused", async () => {
+		await expect(
+			client.plan.addRecurring({
+				name: "Bad colour",
+				amount: 1,
+				// @ts-expect-error — not one of the ITEM_COLORS keys
+				color: "fuchsia",
+			}),
+		).rejects.toThrow();
+	});
+
+	test("a holding takes the same two fields", async () => {
+		const inv = await client.plan.addInvestment({
+			name: "HDFC FD",
+			type: "fd",
+			incomeClass: "income",
+			notes: "5 yr, quarterly payout",
+			color: "teal",
+		});
+		expect(inv.notes).toBe("5 yr, quarterly payout");
+		expect(inv.color).toBe("teal");
+	});
+});

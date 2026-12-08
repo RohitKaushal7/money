@@ -4,6 +4,7 @@ import {
 	coverageLadder,
 	INVESTMENT_TYPES,
 	type Investment,
+	ITEM_COLORS,
 	isISODate,
 	netIncomeOfTax,
 	type RateMap,
@@ -53,6 +54,8 @@ export function toInvestment(r: InvestmentRow): Investment {
 		currentValue: r.currentValue ?? undefined,
 		currency: r.currency,
 		status: (r.status as Investment["status"]) ?? undefined,
+		notes: r.notes ?? undefined,
+		color: r.color ?? undefined,
 	};
 }
 
@@ -101,6 +104,8 @@ function toRecurring(r: RecurringRow): RecurringExpense {
 		source: (r.source as RecurringExpense["source"]) ?? undefined,
 		paidWith: r.paidWith ?? undefined,
 		remind: r.remind,
+		notes: r.notes ?? undefined,
+		color: r.color ?? undefined,
 	};
 }
 
@@ -128,6 +133,18 @@ const planDate = z
 	)
 	.transform((s) => (s === "" ? null : s));
 
+/** Free text under an item's name; "" or null clears it. */
+const notesField = z
+	.string()
+	.trim()
+	.max(120)
+	.nullable()
+	.transform((s) => s || null)
+	.optional();
+
+/** A picked identity colour, one of the app's keys; null clears it back to the one dealt from the name. */
+const colorField = z.enum(ITEM_COLORS).nullable().optional();
+
 const investmentInput = z.object({
 	name: z.string().min(1),
 	type: z.enum(INVESTMENT_TYPES),
@@ -148,6 +165,8 @@ const investmentInput = z.object({
 	status: z.enum(["active", "matured", "closed"]).optional(),
 	isPassiveIncomeSource: z.boolean().optional(),
 	active: z.boolean().optional(),
+	notes: notesField,
+	color: colorField,
 });
 
 const recurringInput = z.object({
@@ -169,6 +188,8 @@ const recurringInput = z.object({
 		.transform((s) => s || null)
 		.optional(),
 	remind: z.boolean().optional(),
+	notes: notesField,
+	color: colorField,
 });
 
 // The monthly default belongs to *adding* an expense only. Zod applies `.default()` even under
@@ -197,7 +218,9 @@ const INVESTMENT_FIELDS = [
 	"`currency` (ISO 4217 code, default INR; principal, currentValue and expectedMonthlyInterest are amounts in this currency);",
 	"`status` (active | matured | closed);",
 	"`isPassiveIncomeSource` (true if its income counts toward covering monthly expenses);",
-	"`active` (false hides it from the plan without deleting it).",
+	"`active` (false hides it from the plan without deleting it);",
+	"`notes` (a short line shown under the name, max 120 characters; empty or null clears it);",
+	"`color` (the colour it is shown in: clay | amber | olive | sage | teal | sky | indigo | plum | rose | stone; null clears it back to the colour dealt from the name).",
 ].join(" ");
 
 const RECURRING_FIELDS = [
@@ -211,7 +234,9 @@ const RECURRING_FIELDS = [
 	"`active` (false stops it counting without deleting it);",
 	"`source` (manual | seeded);",
 	'`paidWith` (what it is paid with, free text as the owner writes it — a card\'s name such as "HDFC Swiggy", or "UPI AutoPay", "Auto-debit"; reuse the exact spelling plan_recurring already shows; empty or null clears it);',
-	"`remind` (boolean; false = never send reminders for this expense; default true).",
+	"`remind` (boolean; false = never send reminders for this expense; default true);",
+	"`notes` (a short line shown under the name, such as the plan or tier, max 120 characters; empty or null clears it);",
+	"`color` (the colour it is shown in: clay | amber | olive | sage | teal | sky | indigo | plum | rose | stone; null clears it back to the colour dealt from the name).",
 ].join(" ");
 
 /** Today as YYYY-MM-DD (server clock) — drives auto-expiry of matured holdings. */
@@ -318,7 +343,7 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"List every holding (investment) in the owner's plan, including inactive and matured ones. Takes no input. Each holding has: `id` (string; pass it as a number to the edit and delete tools), `name`, `type`, `incomeClass` (income | growth), `valuationSource`, `isPassiveIncomeSource`, `active`, `platform`, `group`, `payout` (cash | accrue), `principal` (amount originally invested), `currentValue` (worth today, not the amount invested), `annualRate` (pre-tax fraction, 0.1175 = 11.75%), `expectedMonthlyInterest` (interest expected per month; when set it overrides the rate-based figure, and when absent the app falls back: coverage and wealth use annualRate × (currentValue, or principal if there is no currentValue) ÷ 12; the Reconcile view's expected interest uses principal × annualRate ÷ 12), `interestCadence`, `principalCadence`, `startDate`, `maturityDate` (YYYY-MM-DD), `actionOnMaturity`, `status` (active | matured | closed) and `currency`; money amounts are in that `currency` (INR unless stated). Absent fields are omitted.",
+					"List every holding (investment) in the owner's plan, including inactive and matured ones. Takes no input. Each holding has: `id` (string; pass it as a number to the edit and delete tools), `name`, `type`, `incomeClass` (income | growth), `valuationSource`, `isPassiveIncomeSource`, `active`, `platform`, `group`, `payout` (cash | accrue), `principal` (amount originally invested), `currentValue` (worth today, not the amount invested), `annualRate` (pre-tax fraction, 0.1175 = 11.75%), `expectedMonthlyInterest` (interest expected per month; when set it overrides the rate-based figure, and when absent the app falls back: coverage and wealth use annualRate × (currentValue, or principal if there is no currentValue) ÷ 12; the Reconcile view's expected interest uses principal × annualRate ÷ 12), `interestCadence`, `principalCadence`, `startDate`, `maturityDate` (YYYY-MM-DD), `actionOnMaturity`, `status` (active | matured | closed), `currency`, `notes` (a line shown under the name) and `color` (its picked display colour, absent when dealt from the name); money amounts are in that `currency` (INR unless stated). Absent fields are omitted.",
 			},
 		})
 		.handler(({ context }) => listInvestments(context.appDb)),
@@ -327,7 +352,7 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), `paidWith` (what it is paid with, free text: a card's name, \"UPI AutoPay\"…) and `remind` (boolean; false = no reminders for this expense; default true). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
+					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), `paidWith` (what it is paid with, free text: a card's name, \"UPI AutoPay\"…) `remind` (boolean; false = no reminders for this expense; default true), `notes` (a line shown under the name) and `color` (its picked display colour, absent when dealt from the name). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
 			},
 		})
 		.handler(({ context }) => listRecurring(context.appDb)),

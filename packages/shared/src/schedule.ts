@@ -118,6 +118,15 @@ function elapsedMonths(anchor: Ymd, iso: string): number {
  * which needs statement-level attribution the plan side doesn't have.
  */
 export function estimatedPaid(exp: RecurringExpense, today: string): number {
+	return exp.amount * paymentsSoFar(exp, today);
+}
+
+/**
+ * How many payments the schedule says have happened, the first one included, up to and including today
+ * (or the end date, whichever comes first). 0 for an undated expense or one that hasn't started yet. The
+ * same optimistic assumptions as {@link estimatedPaid}: nothing skipped, nothing missed.
+ */
+export function paymentsSoFar(exp: RecurringExpense, today: string): number {
 	const months = MONTHS_PER_PERIOD[exp.cadence];
 	const anchor = parse(exp.startDate);
 	if (!months || !anchor) return 0;
@@ -131,5 +140,5 @@ export function estimatedPaid(exp: RecurringExpense, today: string): number {
 	// Walk back if the clamped day of the nth payment lands after `until`, forward if the floor undershot.
 	while (n > 0 && fmt(addPeriods(anchor, months, n)) > until) n--;
 	while (fmt(addPeriods(anchor, months, n + 1)) <= until) n++;
-	return exp.amount * (n + 1);
+	return n + 1;
 }

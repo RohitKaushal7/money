@@ -29,6 +29,7 @@ export * from "./currency";
 export * from "./dates";
 export * from "./freedom";
 export * from "./fy";
+export * from "./item-colors";
 export * from "./kinds";
 export * from "./money-flow";
 export * from "./networth";
