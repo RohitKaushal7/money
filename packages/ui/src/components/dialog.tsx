@@ -102,11 +102,14 @@ function DialogContent({
 	children,
 	title,
 	description,
+	hideTitle,
 	...props
 }: DialogPrimitive.Popup.Props & {
 	/** Required: a dialog with no title is unnavigable by screen reader. */
 	title: React.ReactNode;
 	description?: React.ReactNode;
+	/** Keep the title for screen readers only — for content that shows its own (Plan's item sheets). */
+	hideTitle?: boolean;
 }) {
 	const phone = React.useContext(PhoneDialog);
 	if (phone) {
@@ -125,7 +128,9 @@ function DialogContent({
 				/>
 				<div className="flex shrink-0 items-start justify-between gap-4 px-5 pt-3 pb-1">
 					<div className="flex min-w-0 flex-col gap-1">
-						<DialogTitle>{title}</DialogTitle>
+						<DialogTitle className={hideTitle ? "sr-only" : undefined}>
+							{title}
+						</DialogTitle>
 						{description && (
 							<DialogDescription>{description}</DialogDescription>
 						)}
@@ -172,7 +177,9 @@ function DialogContent({
 				/>
 				<div className="flex items-start justify-between gap-4">
 					<div className="flex min-w-0 flex-col gap-1">
-						<DialogTitle>{title}</DialogTitle>
+						<DialogTitle className={hideTitle ? "sr-only" : undefined}>
+							{title}
+						</DialogTitle>
 						{description && (
 							<DialogDescription>{description}</DialogDescription>
 						)}

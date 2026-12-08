@@ -25,8 +25,8 @@ const DEFAULTS = {
 	"plan.period": "monthly" as "weekly" | "monthly" | "yearly",
 	/** Plan (narrow screens only): which of the two columns is on screen. */
 	"plan.tab": "outgoing" as "incoming" | "outgoing",
-	/** Plan: show each expense's next payment and order the list by it, rather than by size. */
-	"plan.bySchedule": false,
+	/** Plan: how the recurring-expense list is ordered — biggest first, next due, or by name. */
+	"plan.sort": "size" as "size" | "due" | "name",
 	/** Axio explorer: how finely to bucket time. */
 	"explorer.granularity": "month" as "month" | "quarter" | "year",
 	/** Axio explorer: which chart shape. */

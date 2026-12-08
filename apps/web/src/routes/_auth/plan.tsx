@@ -1,15 +1,10 @@
 import {
-	CATEGORIES,
 	CATEGORY_BY_KEY,
 	convert,
 	daysUntil,
-	estimatedPaid,
 	formatDate,
-	INVESTMENT_TYPES,
 	type Investment,
-	type InvestmentType,
 	isExpired,
-	isISODate,
 	isMatured,
 	monthlyAmount,
 	nextPayment,
@@ -17,41 +12,22 @@ import {
 	toISODate,
 } from "@money/shared";
 import { hasScheduledReminder } from "@money/shared/notifications";
-import { Button } from "@money/ui/components/button";
-import { Dialog, DialogContent } from "@money/ui/components/dialog";
-import { Input } from "@money/ui/components/input";
-import { Select } from "@money/ui/components/select";
-import { useIsPhone } from "@money/ui/hooks/use-media-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
 	AlertTriangle,
+	ArrowUpDown,
 	Bell,
-	BellOff,
-	CalendarClock,
-	Check,
 	ChevronRight,
 	ChevronsUpDown,
 	Plus,
-	X,
 } from "lucide-react";
-import {
-	type FormEvent,
-	type KeyboardEvent,
-	type ReactNode,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArmedDelete } from "@/components/armed-delete";
-import { DateInput } from "@/components/date-input";
 import { CoverageHistory } from "@/components/plan/coverage-history";
-import {
-	SuggestInput,
-	type Suggestion,
-	suggestionsFrom,
-} from "@/components/suggest-input";
+import { ExpenseSheet } from "@/components/plan/expense-sheet";
+import { HoldingSheet } from "@/components/plan/holding-sheet";
+import { Monogram } from "@/components/plan/item-sheet";
 import { TaxModeChip } from "@/components/tax-mode-chip";
 import { MoneyNative, useMoney } from "@/lib/currency";
 import { formatRate } from "@/lib/format";
@@ -82,48 +58,7 @@ export const Route = createFileRoute("/_auth/plan")({
 	component: PlanPage,
 });
 
-/** Recurring-expense categories, sourced from the single shared taxonomy so budgets stay aligned to spend. */
-const EXPENSE_CATEGORY_OPTIONS = [
-	{ value: "", label: "— none —" },
-	...CATEGORIES.filter((c) => c.kind === "expense").map((c) => ({
-		value: c.key,
-		label: c.label,
-	})),
-];
-
 type IncomeClass = "income" | "growth";
-type Payout = "cash" | "accrue";
-type ExpenseCadence = "monthly" | "quarterly" | "half_yearly" | "yearly";
-
-interface InvestmentDraft {
-	name: string;
-	type: InvestmentType;
-	incomeClass: IncomeClass;
-	group?: string;
-	payout?: Payout;
-	platform?: string;
-	currentValue?: number;
-	annualRate?: number;
-	/** `null` clears a stored figure (an edit whose field was emptied). */
-	expectedMonthlyInterest?: number | null;
-	maturityDate?: string;
-	currency?: string;
-}
-interface RecurringDraft {
-	name: string;
-	amount: number;
-	cadence: ExpenseCadence;
-	category?: string;
-	currency?: string;
-	/** First payment. Optional — an undated expense still counts, it just has no schedule. */
-	startDate?: string;
-	/** Last payment. Optional; once past, the expense stops counting toward coverage. */
-	endDate?: string;
-	/** free text; `null` clears it */
-	paidWith?: string | null;
-	/** push a reminder before each charge; only effective on a dated expense */
-	remind: boolean;
-}
 
 /** A holding as stored (pre-tax rate), plus its monthly return in the current tax mode. */
 type Member = Investment & { monthly: number };
@@ -151,23 +86,6 @@ interface Ladder {
 	total: Tier;
 }
 
-const TYPE_LABEL: Record<InvestmentType, string> = {
-	bond: "Bond",
-	p2p: "P2P",
-	fd: "FD",
-	ncd: "NCD",
-	savings: "Savings",
-	equity: "Equity",
-	mutual_fund: "Mutual fund",
-	gold: "Gold",
-	other: "Other",
-};
-const EXPENSE_CADENCES: ExpenseCadence[] = [
-	"monthly",
-	"quarterly",
-	"half_yearly",
-	"yearly",
-];
 const CADENCE_LABEL: Record<string, string> = {
 	monthly: "/mo",
 	quarterly: "/qtr",
@@ -220,19 +138,32 @@ function dayNum(iso?: string): number | null {
 }
 
 /**
- * The id whose editor is open, seeded from a deep link's `openId` (now or when it arrives later). Every way
- * out goes through `closeEditor`, which also tells the page to drop the link's search param.
+ * Which item's sheet is showing, seeded from a deep link's `openId` (now or when it arrives later).
+ *
+ * `id` outlives `open`, so a closing sheet keeps its content while it animates away; `key` changes on every
+ * open, so each one starts from a fresh draft. `id: null` while open is the add-new sheet. Every way out
+ * goes through `close`, which also tells the page to drop the link's search param.
  */
-function useDeepLinkEditor(openId: string | undefined, onClosed: () => void) {
-	const [editing, setEditing] = useState<string | null>(openId ?? null);
+function useItemSheet(openId: string | undefined, onClosed: () => void) {
+	const [sheet, setSheet] = useState<{
+		id: string | null;
+		open: boolean;
+		n: number;
+	}>({ id: openId ?? null, open: openId != null, n: 0 });
 	useEffect(() => {
-		if (openId) setEditing(openId);
+		if (openId) setSheet((s) => ({ id: openId, open: true, n: s.n + 1 }));
 	}, [openId]);
-	const closeEditor = () => {
-		setEditing(null);
-		onClosed();
+	return {
+		...sheet,
+		key: `${sheet.id ?? "new"}:${sheet.n}`,
+		/** open an item's sheet, or `null` for a new one */
+		show: (id: string | null) =>
+			setSheet((s) => ({ id, open: true, n: s.n + 1 })),
+		close: () => {
+			setSheet((s) => ({ ...s, open: false }));
+			onClosed();
+		},
 	};
-	return [editing, setEditing, closeEditor] as const;
 }
 
 function PlanPage() {
@@ -341,6 +272,7 @@ function PlanPage() {
 
 				<MaturityAlerts
 					collapsible={!desktop}
+					expenses={totalOut}
 					onDone={invalidate}
 					openId={owner === "banner" ? holding : undefined}
 					onClosed={clearLink}
@@ -361,6 +293,7 @@ function PlanPage() {
 							rollups={rollups}
 							max={maxIn}
 							total={totalIn}
+							expenses={totalOut}
 							desktop={desktop}
 							onDone={invalidate}
 							openId={owner === "incoming" ? holding : undefined}
@@ -683,11 +616,14 @@ function daysToMaturity(inv: Investment, today: string): number | null {
  */
 function MaturityAlerts({
 	collapsible,
+	expenses,
 	onDone,
 	openId,
 	onClosed,
 }: {
 	collapsible: boolean;
+	/** monthly recurring total, INR — what a holding's share of the bills is measured against */
+	expenses: number;
 	onDone: () => void;
 	/** a deep link asking for this holding's editor */
 	openId?: string;
@@ -695,10 +631,7 @@ function MaturityAlerts({
 }) {
 	const money = useMoney();
 	const invs = useQuery(orpc.plan.investments.queryOptions());
-	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
-		openId,
-		onClosed,
-	);
+	const sheet = useItemSheet(openId, onClosed);
 	const [open, setOpen] = useState(false);
 	const update = useMutation({
 		...orpc.plan.updateInvestment.mutationOptions(),
@@ -732,7 +665,7 @@ function MaturityAlerts({
 
 	if (matured.length === 0 && soon.length === 0) return null;
 
-	const editingInv = all.find((i) => i.id === editing);
+	const editingInv = all.find((i) => i.id === sheet.id);
 
 	// The heading already *is* the summary — "2 investments matured — take action" says everything the
 	// collapsed state needs to, so collapsing here costs no information, only the rows you'd act on.
@@ -797,7 +730,7 @@ function MaturityAlerts({
 							<li key={inv.id}>
 								<AlertRow
 									label={`Update ${inv.name}`}
-									onClick={() => setEditing(inv.id)}
+									onClick={() => sheet.show(inv.id)}
 								>
 									{text}
 									<span className="text-muted-foreground text-sm">Update</span>
@@ -808,7 +741,7 @@ function MaturityAlerts({
 								{text}
 								<button
 									type="button"
-									onClick={() => setEditing(inv.id)}
+									onClick={() => sheet.show(inv.id)}
 									className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-secondary"
 								>
 									Update
@@ -855,7 +788,7 @@ function MaturityAlerts({
 								<li key={inv.id}>
 									<AlertRow
 										label={`Edit ${inv.name}`}
-										onClick={() => setEditing(inv.id)}
+										onClick={() => sheet.show(inv.id)}
 									>
 										{content}
 									</AlertRow>
@@ -870,30 +803,24 @@ function MaturityAlerts({
 				</>
 			)}
 
-			<EditorDialog
-				open={editingInv != null}
-				onOpenChange={(o) => !o && closeEditor()}
-				tone={IN}
-				title={editingInv?.name ?? "Update holding"}
-			>
-				{editingInv && (
-					<InvestmentForm
-						key={editingInv.id}
-						initial={editingInv}
-						pending={update.isPending}
-						submitLabel="Save"
-						onCancel={() => closeEditor()}
-						onDelete={() => {
-							del.mutate({ id: Number(editingInv.id) });
-							closeEditor();
-						}}
-						onSubmit={(d) => {
-							update.mutate({ id: Number(editingInv.id), ...d });
-							closeEditor();
-						}}
-					/>
-				)}
-			</EditorDialog>
+			{editingInv && (
+				<HoldingSheet
+					key={sheet.key}
+					open={sheet.open}
+					initial={editingInv}
+					expenses={expenses}
+					pending={update.isPending}
+					onClose={sheet.close}
+					onDelete={() => {
+						del.mutate({ id: Number(editingInv.id) });
+						sheet.close();
+					}}
+					onSave={(d) => {
+						update.mutate({ id: Number(editingInv.id), ...d });
+						sheet.close();
+					}}
+				/>
+			)}
 		</section>
 	);
 }
@@ -926,6 +853,7 @@ function IncomingColumn({
 	rollups,
 	max,
 	total,
+	expenses,
 	desktop,
 	onDone,
 	openId,
@@ -934,6 +862,8 @@ function IncomingColumn({
 	rollups: Rollup[];
 	max: number;
 	total: number;
+	/** monthly recurring total, INR — what a holding's share of the bills is measured against */
+	expenses: number;
 	/** md and up: both columns are on screen together. */
 	desktop: boolean;
 	onDone: () => void;
@@ -941,11 +871,7 @@ function IncomingColumn({
 	openId?: string;
 	onClosed: () => void;
 }) {
-	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
-		openId,
-		onClosed,
-	);
-	const [adding, setAdding] = useState(false);
+	const sheet = useItemSheet(openId, onClosed);
 	const add = useMutation({
 		...orpc.plan.addInvestment.mutationOptions(),
 		onSuccess: saved(onDone),
@@ -962,7 +888,12 @@ function IncomingColumn({
 	// The editor is seeded from the holding *as stored*, never from a rollup member: rollups are INR-converted
 	// views, so seeding from one would save converted figures back over the real ones.
 	const stored = useQuery(orpc.plan.investments.queryOptions());
-	const editingInv = (stored.data ?? []).find((i) => i.id === editing);
+	const editingInv = sheet.id
+		? (stored.data ?? []).find((i) => i.id === sheet.id)
+		: undefined;
+	const editingMonthly = rollups
+		.flatMap((r) => r.members)
+		.find((m) => m.id === sheet.id)?.monthly;
 
 	return (
 		<section className="flex flex-col">
@@ -975,7 +906,7 @@ function IncomingColumn({
 						"holding",
 					)}
 					addLabel="Add holding"
-					onAdd={() => setAdding(true)}
+					onAdd={() => sheet.show(null)}
 				/>
 			)}
 			<ul className="flex flex-col">
@@ -986,63 +917,46 @@ function IncomingColumn({
 							key={`g:${r.group}`}
 							rollup={r}
 							pct={(r.monthly / max) * 100}
-							setEditing={setEditing}
+							onEdit={sheet.show}
 						/>
 					) : (
 						<StandaloneRow
 							key={r.members[0]?.id ?? r.name}
 							rollup={r}
 							pct={(r.monthly / max) * 100}
-							onEdit={() => setEditing(r.members[0]?.id ?? null)}
+							onEdit={() => r.members[0] && sheet.show(r.members[0].id)}
 						/>
 					),
 				)}
 			</ul>
 			{desktop && (
-				<AddButton onClick={() => setAdding(true)}>Add holding</AddButton>
+				<AddButton onClick={() => sheet.show(null)}>Add holding</AddButton>
 			)}
 
-			<EditorDialog
-				open={adding}
-				onOpenChange={setAdding}
-				tone={IN}
-				title="New holding"
-			>
-				<InvestmentForm
-					pending={add.isPending}
-					submitLabel="Add"
-					onCancel={() => setAdding(false)}
-					onSubmit={(d) => {
-						add.mutate(d);
-						setAdding(false);
+			{(sheet.id == null || editingInv) && (
+				<HoldingSheet
+					key={sheet.key}
+					open={sheet.open}
+					initial={editingInv}
+					monthly={editingMonthly}
+					expenses={expenses}
+					pending={editingInv ? update.isPending : add.isPending}
+					onClose={sheet.close}
+					onDelete={
+						editingInv
+							? () => {
+									del.mutate({ id: Number(editingInv.id) });
+									sheet.close();
+								}
+							: undefined
+					}
+					onSave={(d) => {
+						if (editingInv) update.mutate({ id: Number(editingInv.id), ...d });
+						else add.mutate(d);
+						sheet.close();
 					}}
 				/>
-			</EditorDialog>
-
-			<EditorDialog
-				open={editingInv != null}
-				onOpenChange={(o) => !o && closeEditor()}
-				tone={IN}
-				title={editingInv?.name ?? "Edit holding"}
-			>
-				{editingInv && (
-					<InvestmentForm
-						key={editingInv.id}
-						initial={editingInv}
-						pending={update.isPending}
-						submitLabel="Save"
-						onCancel={() => closeEditor()}
-						onDelete={() => {
-							del.mutate({ id: Number(editingInv.id) });
-							closeEditor();
-						}}
-						onSubmit={(d) => {
-							update.mutate({ id: Number(editingInv.id), ...d });
-							closeEditor();
-						}}
-					/>
-				)}
-			</EditorDialog>
+			)}
 		</section>
 	);
 }
@@ -1065,9 +979,10 @@ function StandaloneRow({
 			<button
 				type="button"
 				onClick={onEdit}
-				aria-label={`Edit ${rollup.name}`}
+				aria-label={`Open ${rollup.name}`}
 				className={`relative flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left ${PHONE_ROW}`}
 			>
+				<Monogram name={rollup.name} color={rollup.members[0]?.color} />
 				<span className="min-w-0 flex-1">
 					<span className="block truncate font-medium">{rollup.name}</span>
 					<span className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -1090,11 +1005,11 @@ function StandaloneRow({
 function GroupRow({
 	rollup,
 	pct,
-	setEditing,
+	onEdit,
 }: {
 	rollup: Rollup;
 	pct: number;
-	setEditing: (id: string | null) => void;
+	onEdit: (id: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const platforms = platformsOf(rollup.members);
@@ -1113,10 +1028,11 @@ function GroupRow({
 					<ChevronRight
 						className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
 					/>
+					<Monogram name={rollup.name} />
 					<span className="min-w-0">
 						<span className="block truncate font-medium">{rollup.name}</span>
 						<span className="block truncate text-muted-foreground text-xs">
-							{rollup.members.length} holdings
+							{countLabel(rollup.members.length, "holding")}
 							{rollup.rate != null ? ` · ${formatRate(rollup.rate)} wtd` : ""}
 							{withPlatform(platformLabel(platforms, rollup.name))}
 						</span>
@@ -1131,7 +1047,7 @@ function GroupRow({
 							key={m.id}
 							inv={m}
 							showPlatform={platforms.length > 1}
-							onEdit={() => setEditing(m.id)}
+							onEdit={() => onEdit(m.id)}
 						/>
 					))}
 				</ul>
@@ -1158,9 +1074,10 @@ function MemberRow({
 			<button
 				type="button"
 				onClick={onEdit}
-				aria-label={`Edit ${inv.name}`}
+				aria-label={`Open ${inv.name}`}
 				className={`flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left ${PHONE_ROW}`}
 			>
+				<Monogram name={inv.name} color={inv.color} size="sm" />
 				<span className="block min-w-0 flex-1">
 					<span className="block truncate text-sm">{inv.name}</span>
 					<span className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -1227,17 +1144,13 @@ function OutgoingColumn({
 	onClosed: () => void;
 }) {
 	const { rates } = useMoney();
-	const [editing, setEditing, closeEditor] = useDeepLinkEditor(
-		openId,
-		onClosed,
-	);
+	const sheet = useItemSheet(openId, onClosed);
 	// The row bell mirrors what the daily run would actually push; no bells until prefs have loaded.
 	const prefs = useQuery(orpc.notifications.prefs.queryOptions()).data;
 	const reminderDays = prefs?.kinds.subscription_due.days ?? 0;
 	const remindersOn =
 		prefs?.enabled === true && prefs.kinds.subscription_due.enabled;
-	const [adding, setAdding] = useState(false);
-	const [bySchedule, setBySchedule] = usePreference("plan.bySchedule");
+	const [sort, setSort] = usePreference("plan.sort");
 	const today = todayISO();
 	const add = useMutation({
 		...orpc.plan.addRecurring.mutationOptions(),
@@ -1252,33 +1165,41 @@ function OutgoingColumn({
 		onSuccess: onDone,
 	});
 
-	// One toggle does both jobs: it reveals the dates and it reorders by them. Undated expenses have no
-	// place on a timeline, so they fall to the bottom rather than being dropped or pretending to be due.
-	const ordered = bySchedule
-		? [...rows].sort((a, b) => {
-				const da = nextPayment(a, today);
-				const db = nextPayment(b, today);
-				if (da && db) return da < db ? -1 : da > db ? 1 : 0;
-				return da ? -1 : db ? 1 : 0;
-			})
-		: rows;
+	// Biggest first is the default, the answer to "what is this costing me". By due date answers "what is
+	// about to leave", and undated expenses have no place on that timeline, so they fall to the bottom rather
+	// than being dropped or pretending to be due.
+	const ordered =
+		sort === "due"
+			? [...rows].sort((a, b) => {
+					const da = nextPayment(a, today);
+					const db = nextPayment(b, today);
+					if (da && db) return da < db ? -1 : da > db ? 1 : 0;
+					return da ? -1 : db ? 1 : 0;
+				})
+			: sort === "name"
+				? [...rows].sort((a, b) =>
+						a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+					)
+				: rows;
 
-	const editingExp = rows.find((e) => e.id === editing);
+	const editingExp = sheet.id ? rows.find((e) => e.id === sheet.id) : undefined;
 
 	return (
 		<section className="flex flex-col">
 			{desktop ? (
 				<>
 					<ColHeader tone={OUT} label="Outgoing" total={total} side="right" />
-					<ScheduleToggle on={bySchedule} onChange={setBySchedule} />
+					<div className="flex justify-end py-1.5">
+						<SortButton value={sort} onChange={setSort} />
+					</div>
 				</>
 			) : (
 				<PhoneListBar
 					caption={countLabel(rows.length, "expense")}
 					addLabel="Add recurring expense"
-					onAdd={() => setAdding(true)}
+					onAdd={() => sheet.show(null)}
 				>
-					<ScheduleToggle on={bySchedule} onChange={setBySchedule} phone />
+					<SortButton value={sort} onChange={setSort} phone />
 				</PhoneListBar>
 			)}
 			<ul className="flex flex-col">
@@ -1298,113 +1219,86 @@ function OutgoingColumn({
 							100
 						}
 						mirrored={desktop}
-						showSchedule={bySchedule}
+						byDue={sort === "due"}
 						today={today}
 						reminderOn={remindersOn && hasScheduledReminder(exp, today)}
 						reminderDays={reminderDays}
-						onEdit={() => setEditing(exp.id)}
+						onEdit={() => sheet.show(exp.id)}
 					/>
 				))}
 			</ul>
 			{desktop && (
-				<AddButton onClick={() => setAdding(true)}>
+				<AddButton onClick={() => sheet.show(null)}>
 					Add recurring expense
 				</AddButton>
 			)}
 
-			<EditorDialog
-				open={adding}
-				onOpenChange={setAdding}
-				tone={OUT}
-				title="New recurring expense"
-			>
-				<ExpenseForm
-					pending={add.isPending}
-					submitLabel="Add"
-					onCancel={() => setAdding(false)}
-					onSubmit={(d) => {
-						add.mutate(d);
-						setAdding(false);
+			{(sheet.id == null || editingExp) && (
+				<ExpenseSheet
+					key={sheet.key}
+					open={sheet.open}
+					initial={editingExp}
+					pending={editingExp ? update.isPending : add.isPending}
+					onClose={sheet.close}
+					onDelete={
+						editingExp
+							? () => {
+									del.mutate({ id: Number(editingExp.id) });
+									sheet.close();
+								}
+							: undefined
+					}
+					onSave={(d) => {
+						if (editingExp) update.mutate({ id: Number(editingExp.id), ...d });
+						else add.mutate(d);
+						sheet.close();
 					}}
 				/>
-			</EditorDialog>
-
-			<EditorDialog
-				open={editingExp != null}
-				onOpenChange={(o) => !o && closeEditor()}
-				tone={OUT}
-				title={editingExp?.name ?? "Edit expense"}
-			>
-				{editingExp && (
-					<ExpenseForm
-						// Remount per expense so the fields reset — a dialog reused across rows would otherwise
-						// keep the previous row's state.
-						key={editingExp.id}
-						initial={editingExp}
-						pending={update.isPending}
-						submitLabel="Save"
-						onCancel={() => closeEditor()}
-						onDelete={() => {
-							del.mutate({ id: Number(editingExp.id) });
-							closeEditor();
-						}}
-						onSubmit={(d) => {
-							update.mutate({ id: Number(editingExp.id), ...d });
-							closeEditor();
-						}}
-					/>
-				)}
-			</EditorDialog>
+			)}
 		</section>
 	);
 }
 
+const SORTS = {
+	size: { label: "Biggest", next: "due" },
+	due: { label: "Next due", next: "name" },
+	name: { label: "A–Z", next: "size" },
+} as const;
+
 /**
- * Reveals each expense's next payment and reorders the list by it. Off, the list is back to biggest-first,
- * which is the right default for "what is this costing me" — the schedule matters only when the question
- * is "what is about to leave".
- *
- * It sits above the list rather than in the column header because on a phone that header isn't rendered
- * (the tab bar stands in for it), and a control mounted there would be unreachable.
+ * How the expense list is ordered, cycled with one tap: biggest first (what is this costing me), next due
+ * (what is about to leave), A–Z (where is it). It sits above the list rather than in the column header
+ * because on a phone that header isn't rendered (the tab bar stands in for it).
  */
-function ScheduleToggle({
-	on,
+function SortButton({
+	value,
 	onChange,
 	phone,
 }: {
-	on: boolean;
-	onChange: (v: boolean) => void;
+	value: "size" | "due" | "name";
+	onChange: (v: "size" | "due" | "name") => void;
 	/** a 44px pill in the phone list bar, rather than a small chip on its own line */
 	phone?: boolean;
 }) {
-	const button = (
+	const cur = SORTS[value] ?? SORTS.size;
+	return (
 		<button
 			type="button"
-			onClick={() => onChange(!on)}
-			aria-pressed={on}
+			onClick={() => {
+				haptics.selected();
+				onChange(cur.next);
+			}}
+			title="Change the order"
+			aria-label={`Sorted by ${cur.label}. Tap to change.`}
 			className={
 				phone
 					? "pressable flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border px-3.5 text-sm transition-colors"
-					: "flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors hover:bg-secondary"
-			}
-			style={
-				on
-					? {
-							color: OUT,
-							background: tint(OUT, 10),
-							borderColor: phone ? tint(OUT, 35) : undefined,
-						}
-					: undefined
+					: "flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground text-xs transition-colors hover:bg-secondary hover:text-foreground"
 			}
 		>
-			<CalendarClock className={phone ? "size-4" : "size-3.5"} />
-			Next payment
+			<ArrowUpDown className={phone ? "size-4" : "size-3.5"} />
+			{cur.label}
 		</button>
-	);
-	return phone ? (
-		button
-	) : (
-		<div className="flex justify-end py-1.5">{button}</div>
 	);
 }
 
@@ -1412,7 +1306,7 @@ function OutgoingRow({
 	exp,
 	pct,
 	mirrored,
-	showSchedule,
+	byDue,
 	today,
 	reminderOn,
 	reminderDays,
@@ -1424,8 +1318,8 @@ function OutgoingRow({
 	 *  incoming column is beside it. One column at a time on a phone has nothing to mirror against, so
 	 *  there it falls back to the same name-left/amount-right shape as Incoming. */
 	mirrored: boolean;
-	/** Reveal the next payment under the name, and treat the list as a timeline. */
-	showSchedule: boolean;
+	/** the list is a timeline: an undated row says so, rather than staying quiet */
+	byDue: boolean;
 	today: string;
 	/** a reminder is scheduled for this row (shown as a small bell by the name) */
 	reminderOn: boolean;
@@ -1435,12 +1329,23 @@ function OutgoingRow({
 	const { scale, suffix } = usePlanPeriod();
 	const expired = isExpired(exp, today);
 	// one lookup serves the schedule line and the reminder bell's date
-	const next = showSchedule || reminderOn ? nextPayment(exp, today) : null;
-	const due = showSchedule ? next : null;
-	const reminderDue = reminderOn ? next : null;
+	const due = nextPayment(exp, today);
+	const reminderDue = reminderOn ? due : null;
 	const days = due ? daysUntil(due, today) : null;
 	// Imminent enough that you'd want to know the balance is there. Not an alarm, just a nudge.
 	const soon = days != null && days <= 7;
+	// The note says what *this* one is ("Max 5x plan"); without one, the category says what kind it is.
+	const what =
+		exp.notes ||
+		(exp.category &&
+			(CATEGORY_BY_KEY.get(exp.category)?.label ?? exp.category));
+	const when = due
+		? relativeDue(days ?? 0)
+		: byDue
+			? expired
+				? "ended"
+				: "no date set"
+			: null;
 
 	return (
 		<li
@@ -1451,11 +1356,11 @@ function OutgoingRow({
 			{!expired && (
 				<Depth pct={pct} side={mirrored ? "left" : "right"} tone={OUT} />
 			)}
-			{/* The whole tile opens the editor — see StandaloneRow for why the hover icons are gone. */}
+			{/* The whole tile opens the sheet — see StandaloneRow for why the hover icons are gone. */}
 			<button
 				type="button"
 				onClick={onEdit}
-				aria-label={`Edit ${exp.name}`}
+				aria-label={`Open ${exp.name}`}
 				className={`relative flex min-w-0 flex-1 cursor-pointer items-center gap-3 ${PHONE_ROW} ${mirrored ? "" : "flex-row-reverse"}`}
 			>
 				<span
@@ -1502,649 +1407,19 @@ function OutgoingRow({
 							</span>
 						)}
 					</span>
-					{/* Category and schedule share one line — a second line per row would cost more vertical
-					    space than the dates are worth, and on a phone the list is the whole screen. */}
+					{/* What it is and when it next charges share one line — a second line per row would cost more
+					    vertical space than they're worth, and on a phone the list is the whole screen. */}
 					<span className="block truncate text-muted-foreground text-xs">
-						{[
-							exp.category &&
-								(CATEGORY_BY_KEY.get(exp.category)?.label ?? exp.category),
-							exp.paidWith,
-						]
-							.filter(Boolean)
-							.join(" · ")}
-						{due && (
-							<>
-								{(exp.category || exp.paidWith) && " · "}
-								<span style={soon ? { color: OUT } : undefined}>
-									{relativeDue(days ?? 0)}
-								</span>
-							</>
-						)}
-						{showSchedule && !due && (
-							<>
-								{(exp.category || exp.paidWith) && " · "}
-								{expired ? "ended" : "no date set"}
-							</>
+						{what}
+						{what && when && " · "}
+						{when && (
+							<span style={soon ? { color: OUT } : undefined}>{when}</span>
 						)}
 					</span>
 				</span>
+				<Monogram name={exp.name} color={exp.color} />
 			</button>
 		</li>
-	);
-}
-
-// ── forms ─────────────────────────────────────────────────────────────────────────────────────────────
-/** Groups and platforms already in use, most-used first — what the holding form suggests. */
-function useHoldingSuggestions() {
-	const { data } = useQuery(orpc.plan.investments.queryOptions());
-	return useMemo(() => {
-		const rows = data ?? [];
-		return {
-			groups: suggestionsFrom(
-				rows.map((i) => i.group),
-				"holding",
-			),
-			platforms: suggestionsFrom(
-				rows.map((i) => i.platform),
-				"holding",
-			),
-		};
-	}, [data]);
-}
-
-/** Common ways a bill is paid, offered until the owner has used their own wording. */
-const PAYMENT_METHODS = [
-	"UPI AutoPay",
-	"UPI",
-	"Auto-debit",
-	"Debit card",
-	"Net banking",
-	"Cash",
-];
-
-/**
- * What "Paid with" suggests: what the owner has already written (most used first), then their active
- * cards, then the common methods — each only once, whatever its case.
- */
-function usePaidWithSuggestions(): Suggestion[] {
-	const recurring = useQuery(orpc.plan.recurring.queryOptions());
-	const cardsQ = useQuery(orpc.cards.list.queryOptions());
-	return useMemo(() => {
-		const used = suggestionsFrom(
-			(recurring.data ?? []).map((e) => e.paidWith),
-			"expense",
-		);
-		const seen = new Set(used.map((s) => s.value.toLowerCase()));
-		const more: Suggestion[] = [];
-		const add = (value: string, hint: string) => {
-			if (seen.has(value.toLowerCase())) return;
-			seen.add(value.toLowerCase());
-			more.push({ value, hint });
-		};
-		for (const c of cardsQ.data ?? []) if (c.active) add(c.name, "card");
-		for (const m of PAYMENT_METHODS) add(m, "");
-		return [...used, ...more];
-	}, [recurring.data, cardsQ.data]);
-}
-
-function InvestmentForm({
-	initial,
-	pending,
-	submitLabel,
-	onSubmit,
-	onCancel,
-	onDelete,
-}: {
-	initial?: Investment;
-	pending: boolean;
-	submitLabel: string;
-	onSubmit: (d: InvestmentDraft) => void;
-	onCancel?: () => void;
-	onDelete?: () => void;
-}) {
-	const { enabled } = useMoney();
-	const phone = useIsPhone();
-	// desktop number fields keep whatever the browser accepted, exponents included
-	const num = (v: string) => (phone ? numeric(v) : v);
-	const [cls, setCls] = useState<IncomeClass>(initial?.incomeClass ?? "income");
-	const [payout, setPayout] = useState<Payout>(
-		(initial?.payout as Payout) ?? "cash",
-	);
-	const [name, setName] = useState(initial?.name ?? "");
-	const [type, setType] = useState<InvestmentType>(initial?.type ?? "bond");
-	const [group, setGroup] = useState(initial?.group ?? "");
-	const [platform, setPlatform] = useState(initial?.platform ?? "");
-	const holdingSuggestions = useHoldingSuggestions();
-	const [currency, setCurrency] = useState(initial?.currency ?? "INR");
-	const [value, setValue] = useState(str(initial?.currentValue));
-	// Exact, not rounded: rounding here re-saved 7.75% as 7.8% on any edit. toFixed(6) only strips float
-	// noise (0.0775 × 100 = 7.750000000000001); Number() then drops the trailing zeros.
-	const [ratePct, setRatePct] = useState(
-		initial?.annualRate != null
-			? String(Number((initial.annualRate * 100).toFixed(6)))
-			: "",
-	);
-	const [monthly, setMonthly] = useState(str(initial?.expectedMonthlyInterest));
-	// Stored as YYYY-MM-DD; a legacy value the app can't read shows as typed, flagged, until it's fixed.
-	const [maturity, setMaturity] = useState<string | null>(
-		initial?.maturityDate ?? "",
-	);
-	const maturityOk =
-		maturity === "" || (maturity != null && isISODate(maturity));
-
-	function submit(e: FormEvent) {
-		e.preventDefault();
-		if (!name.trim()) return;
-		const d: InvestmentDraft = {
-			name: name.trim(),
-			type,
-			incomeClass: cls,
-			currency,
-		};
-		if (group.trim()) d.group = group.trim();
-		if (platform.trim()) d.platform = platform.trim();
-		if (value) d.currentValue = Number(value);
-		if (ratePct) d.annualRate = Number(ratePct) / 100;
-		// An edit always sends it, so emptying the field clears the stored date; a new holding omits it.
-		if (maturity || initial) d.maturityDate = maturity ?? "";
-		if (cls === "income") {
-			d.payout = payout;
-			if (monthly) d.expectedMonthlyInterest = Number(monthly);
-			// Emptied on an edit: clear the stored figure, so income falls back to rate × value. A new holding
-			// with the field empty just omits it.
-			else if (initial?.expectedMonthlyInterest != null)
-				d.expectedMonthlyInterest = null;
-		}
-		onSubmit(d);
-	}
-
-	const disabled = !name.trim() || !maturityOk;
-	const fields = {
-		name: (
-			<Field key="name" label="Name">
-				<Input
-					value={name}
-					onChange={(e) => setName(e.target.value)}
-					placeholder="Wint T1"
-					required
-					{...(phone ? NEXT_FIELD : {})}
-				/>
-			</Field>
-		),
-		type: (
-			<Field key="type" label="Type">
-				<NativeSelect
-					value={type}
-					onChange={(v) => setType(v as InvestmentType)}
-					sheetTitle="Type"
-					options={INVESTMENT_TYPES.map((t) => ({
-						value: t,
-						label: TYPE_LABEL[t],
-					}))}
-				/>
-			</Field>
-		),
-		group: (
-			<Field key="group" label="Group (optional)">
-				<SuggestInput
-					value={group}
-					onChange={setGroup}
-					suggestions={holdingSuggestions.groups}
-					placeholder="Bonds, FDs…"
-				/>
-			</Field>
-		),
-		platform: (
-			<Field key="platform" label="Platform">
-				<SuggestInput
-					value={platform}
-					onChange={setPlatform}
-					suggestions={holdingSuggestions.platforms}
-					placeholder="Wint Wealth, SBI…"
-				/>
-			</Field>
-		),
-		currency: (
-			<Field key="currency" label="Currency">
-				<NativeSelect
-					value={currency}
-					onChange={setCurrency}
-					sheetTitle="Currency"
-					options={enabled.map((c) => ({
-						value: c.code,
-						label: `${c.symbol} ${c.code}`,
-					}))}
-				/>
-			</Field>
-		),
-		value: (
-			<Field key="value" label="Value">
-				<Input
-					{...decimalInput(phone)}
-					min={0}
-					step="any"
-					value={value}
-					onChange={(e) => setValue(num(e.target.value))}
-					className="tnum"
-					placeholder="100000"
-				/>
-			</Field>
-		),
-		rate: (
-			<Field key="rate" label="Rate % / yr, pre-tax">
-				<Input
-					{...decimalInput(phone)}
-					step="any"
-					value={ratePct}
-					onChange={(e) => setRatePct(num(e.target.value))}
-					className="tnum"
-					placeholder="11"
-				/>
-			</Field>
-		),
-		monthly: cls === "income" && (
-			<Field key="monthly" label="…or ₹ interest / mo">
-				<Input
-					{...decimalInput(phone)}
-					min={0}
-					step="any"
-					value={monthly}
-					onChange={(e) => setMonthly(num(e.target.value))}
-					className="tnum"
-					placeholder="explicit payout"
-				/>
-			</Field>
-		),
-		maturity: (
-			<Field key="maturity" label="Maturity">
-				<DateInput value={maturity} onChange={setMaturity} />
-			</Field>
-		),
-	};
-	// The two-column grid reads across in pairs; a single phone column reads down, so the figures that
-	// decide the income (value, rate) come straight after the name instead of fifth and sixth.
-	const order: (keyof typeof fields)[] = phone
-		? [
-				"name",
-				"value",
-				"rate",
-				"monthly",
-				"maturity",
-				"type",
-				"currency",
-				"group",
-				"platform",
-			]
-		: [
-				"name",
-				"type",
-				"group",
-				"platform",
-				"currency",
-				"value",
-				"rate",
-				"monthly",
-				"maturity",
-			];
-
-	return (
-		<form onSubmit={submit} className="flex flex-col gap-4 md:gap-2.5">
-			{!phone && (
-				<FormActions
-					pending={pending}
-					submitLabel={submitLabel}
-					disabled={disabled}
-					onCancel={onCancel}
-					onDelete={onDelete}
-				/>
-			)}
-			{/* On a phone each choice is a full-width two-way segment; on a desktop the four pills share a
-			    line. `md:contents` drops the wrappers there, so the desktop row is the same flat row it was. */}
-			<div className="flex flex-wrap gap-2 max-md:flex-col">
-				<div className="flex gap-2 md:contents">
-					<Pill active={cls === "income"} onClick={() => setCls("income")}>
-						Income
-					</Pill>
-					<Pill active={cls === "growth"} onClick={() => setCls("growth")}>
-						Growth
-					</Pill>
-				</div>
-				{cls === "income" && (
-					<div className="flex gap-2 md:contents">
-						<span className="w-2 max-md:hidden" />
-						<Pill active={payout === "cash"} onClick={() => setPayout("cash")}>
-							Cash payout
-						</Pill>
-						<Pill
-							active={payout === "accrue"}
-							onClick={() => setPayout("accrue")}
-						>
-							Accrues
-						</Pill>
-					</div>
-				)}
-			</div>
-			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-2">
-				{order.map((k) => fields[k])}
-			</div>
-			{phone && (
-				<PhoneFormActions
-					pending={pending}
-					submitLabel={submitLabel}
-					disabled={disabled}
-					deleteLabel="Delete holding"
-					onDelete={onDelete}
-				/>
-			)}
-		</form>
-	);
-}
-
-function ExpenseForm({
-	initial,
-	pending,
-	submitLabel,
-	onSubmit,
-	onCancel,
-	onDelete,
-}: {
-	initial?: RecurringExpense;
-	pending: boolean;
-	submitLabel: string;
-	onSubmit: (d: RecurringDraft) => void;
-	onCancel?: () => void;
-	onDelete?: () => void;
-}) {
-	const { enabled } = useMoney();
-	const phone = useIsPhone();
-	// desktop number fields keep whatever the browser accepted, exponents included
-	const num = (v: string) => (phone ? numeric(v) : v);
-	const [name, setName] = useState(initial?.name ?? "");
-	const [amount, setAmount] = useState(str(initial?.amount));
-	const [currency, setCurrency] = useState(initial?.currency ?? "INR");
-	const [category, setCategory] = useState(initial?.category ?? "");
-	const [paidWith, setPaidWith] = useState(initial?.paidWith ?? "");
-	const paidWithSuggestions = usePaidWithSuggestions();
-	const [cadence, setCadence] = useState<ExpenseCadence>(
-		(initial?.cadence as ExpenseCadence) ?? "monthly",
-	);
-	// Stored as YYYY-MM-DD and shown DD-MM-YYYY; null while the typed text isn't a date yet.
-	const [start, setStart] = useState<string | null>(
-		toISODate(initial?.startDate) ?? "",
-	);
-	const [end, setEnd] = useState<string | null>(
-		toISODate(initial?.endDate) ?? "",
-	);
-	const [remind, setRemind] = useState(initial?.remind ?? true);
-	const hasDate = !!(start || end);
-
-	function submit(e: FormEvent) {
-		e.preventDefault();
-		if (!name.trim() || !amount) return;
-		const d: RecurringDraft = {
-			name: name.trim(),
-			amount: Number(amount),
-			cadence,
-			currency,
-			// Always sent, empty included — clearing a date has to be able to erase the stored one.
-			startDate: start ?? "",
-			endDate: end ?? "",
-			// Always sent, so the choice survives the owner adding a start date later.
-			remind,
-		};
-		if (category.trim()) d.category = category.trim();
-		// Always sent, so emptying the field clears what was stored.
-		d.paidWith = paidWith.trim() || null;
-		onSubmit(d);
-	}
-
-	const disabled = !name.trim() || !amount || start == null || end == null;
-	const fields = {
-		name: (
-			<Field key="name" label="Name">
-				<Input
-					value={name}
-					onChange={(e) => setName(e.target.value)}
-					placeholder="Rent"
-					required
-					{...(phone ? NEXT_FIELD : {})}
-				/>
-			</Field>
-		),
-		category: (
-			<Field key="category" label="Category">
-				<NativeSelect
-					value={category}
-					onChange={setCategory}
-					sheetTitle="Category"
-					options={EXPENSE_CATEGORY_OPTIONS}
-				/>
-			</Field>
-		),
-		paidWith: (
-			<Field key="paidWith" label="Paid with — optional">
-				<SuggestInput
-					value={paidWith}
-					onChange={setPaidWith}
-					suggestions={paidWithSuggestions}
-					placeholder="card, UPI AutoPay…"
-					maxLength={80}
-				/>
-			</Field>
-		),
-		currency: (
-			<Field key="currency" label="Currency">
-				<NativeSelect
-					value={currency}
-					onChange={setCurrency}
-					sheetTitle="Currency"
-					options={enabled.map((c) => ({
-						value: c.code,
-						label: `${c.symbol} ${c.code}`,
-					}))}
-				/>
-			</Field>
-		),
-		amount: (
-			<Field key="amount" label="Amount">
-				<Input
-					{...decimalInput(phone)}
-					value={amount}
-					onChange={(e) => setAmount(num(e.target.value))}
-					className="tnum"
-					placeholder="12000"
-				/>
-			</Field>
-		),
-		cadence: (
-			<Field key="cadence" label="Cadence">
-				<NativeSelect
-					value={cadence}
-					onChange={(v) => setCadence(v as ExpenseCadence)}
-					sheetTitle="Cadence"
-					options={EXPENSE_CADENCES.map((c) => ({
-						value: c,
-						label: c.replace("_", "-"),
-					}))}
-				/>
-			</Field>
-		),
-		// Both dates are optional. Without a start date the expense still counts in full — it simply has no
-		// schedule to show. An end date in the past stops it counting at all.
-		start: (
-			<Field key="start" label="First payment — optional">
-				<DateInput value={start} onChange={setStart} max={end || undefined} />
-			</Field>
-		),
-		end: (
-			<Field key="end" label="Last payment — optional">
-				<DateInput value={end} onChange={setEnd} min={start || undefined} />
-			</Field>
-		),
-		// A reminder needs a date to count down to (a start date for charges, an end date for the ending notice), so with neither the toggle is shown but inert.
-		remind: (
-			<Field key="remind" label="Reminder">
-				<button
-					type="button"
-					onClick={() => setRemind(!remind)}
-					aria-pressed={remind && hasDate}
-					disabled={!hasDate}
-					className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-left text-sm transition-colors hover:bg-secondary/40 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
-					style={
-						remind && hasDate
-							? {
-									color: OUT,
-									background: tint(OUT, 10),
-									borderColor: tint(OUT, 35),
-								}
-							: undefined
-					}
-				>
-					{remind && hasDate ? (
-						<Bell className="size-4 shrink-0" />
-					) : (
-						<BellOff className="size-4 shrink-0" />
-					)}
-					<span className="min-w-0">Remind me before this charges</span>
-				</button>
-				{!hasDate && (
-					<span className="text-muted-foreground text-xs">
-						Add a start or end date to get reminders
-					</span>
-				)}
-			</Field>
-		),
-	};
-	// Read down a single phone column, what it costs and how often come straight after the name.
-	const order: (keyof typeof fields)[] = phone
-		? [
-				"name",
-				"amount",
-				"cadence",
-				"category",
-				"paidWith",
-				"currency",
-				"start",
-				"end",
-				"remind",
-			]
-		: [
-				"name",
-				"category",
-				"paidWith",
-				"currency",
-				"amount",
-				"cadence",
-				"start",
-				"end",
-				"remind",
-			];
-
-	return (
-		<form onSubmit={submit} className="flex flex-col gap-4 md:gap-2.5">
-			{!phone && (
-				<FormActions
-					pending={pending}
-					submitLabel={submitLabel}
-					disabled={disabled}
-					onCancel={onCancel}
-					onDelete={onDelete}
-				/>
-			)}
-			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-2">
-				{order.map((k) => fields[k])}
-			</div>
-			<ExpenseFootnote
-				exp={{
-					...(initial ?? { id: "", name: "", cadence, active: true }),
-					amount: Number(amount) || 0,
-					cadence,
-					currency,
-					startDate: start || undefined,
-					endDate: end || undefined,
-				}}
-			/>
-			{phone && (
-				<PhoneFormActions
-					pending={pending}
-					submitLabel={submitLabel}
-					disabled={disabled}
-					deleteLabel="Delete expense"
-					onDelete={onDelete}
-				/>
-			)}
-		</form>
-	);
-}
-
-/**
- * What this expense has taken so far, and — when it has ended — that it no longer counts.
- *
- * The figure is `amount × payments since the first`, which assumes the price never moved and nothing was
- * ever missed. That assumption is why it says *committed* and not *paid*, and why the caveat is on screen
- * rather than buried: the app has no evidence any of these payments actually cleared. Shown only in the
- * editor, where there is room to qualify it — never on a row, where it would read as a fact.
- */
-function ExpenseFootnote({ exp }: { exp: RecurringExpense }) {
-	const { fmtNative } = useMoney();
-	const today = todayISO();
-	const paid = estimatedPaid(exp, today);
-	const expired = isExpired(exp, today);
-	const since = toISODate(exp.startDate);
-	if (!expired && (paid <= 0 || !since)) return null;
-
-	return (
-		<div className="flex flex-col gap-1 border-border/60 border-t pt-2.5 text-xs">
-			{expired && (
-				<p style={{ color: OUT }}>
-					Ended {formatDate(exp.endDate)} — no longer counted toward coverage.
-				</p>
-			)}
-			{paid > 0 && since && (
-				<p className="text-muted-foreground">
-					<span className="tnum text-foreground/80">
-						≈ {fmtNative(paid, exp.currency ?? "INR")}
-					</span>{" "}
-					committed since {formatDate(since)} — estimated from the cadence, so
-					it assumes the price never changed and nothing was missed.
-				</p>
-			)}
-		</div>
-	);
-}
-
-// ── shared bits ───────────────────────────────────────────────────────────────────────────────────────
-/**
- * The editors' container: a bottom sheet on a phone, a centred modal on a desktop.
- *
- * These forms used to expand inline inside the row. That worked at six fields and stopped working at
- * eight — inside a column that is half the page on a desktop and the entire width of a phone, a two-column
- * grid of inputs had nowhere to go. The dialog gives both the same room and takes the layout constraint off
- * the list, which is the part that has to stay scannable.
- */
-function EditorDialog({
-	open,
-	onOpenChange,
-	tone,
-	title,
-	children,
-}: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
-	tone: string;
-	title: string;
-	children: ReactNode;
-}) {
-	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent
-				title={title}
-				className="border-t-2"
-				style={{ borderTopColor: tone }}
-			>
-				{children}
-			</DialogContent>
-		</Dialog>
 	);
 }
 
@@ -2197,83 +1472,6 @@ function Depth({
 			className={`pointer-events-none absolute inset-y-1 ${side === "right" ? "right-0" : "left-0"} rounded-sm`}
 			style={{ width: `${Math.max(pct, 1.5)}%`, background: tint(tone, 12) }}
 		/>
-	);
-}
-
-/**
- * A phone editor's actions: Delete as its own row at the end of the form, well apart from Save, and Save
- * full width in a bar pinned to the bottom of the sheet, where the thumb already is and where it stays in
- * reach while the keyboard is up. No Cancel: the sheet's close button and a swipe down already do that.
- */
-function PhoneFormActions({
-	pending,
-	submitLabel,
-	disabled,
-	deleteLabel,
-	onDelete,
-}: {
-	pending: boolean;
-	submitLabel: string;
-	disabled: boolean;
-	deleteLabel: string;
-	onDelete?: () => void;
-}) {
-	return (
-		<>
-			{onDelete && (
-				<ArmedDelete
-					onConfirm={onDelete}
-					label={deleteLabel}
-					size="sm"
-					className="mt-1 h-12 w-full rounded-xl border border-border text-[var(--uncovered)] text-sm"
-				/>
-			)}
-			{/* The sheet's bottom padding is pulled back under the bar (margin for the flow, a negative
-			    `bottom` because sticky stops at the scroller's padding edge), so it sits flush on the edge. */}
-			<div className="sticky -bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 -mx-5 -mb-[max(1.25rem,env(safe-area-inset-bottom))] border-border border-t bg-card px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-				<Button
-					type="submit"
-					disabled={pending || disabled}
-					className="h-12 w-full rounded-xl text-base"
-				>
-					<Check className="size-4" /> {submitLabel}
-				</Button>
-			</div>
-		</>
-	);
-}
-
-function FormActions({
-	pending,
-	submitLabel,
-	disabled,
-	onCancel,
-	onDelete,
-}: {
-	pending: boolean;
-	submitLabel: string;
-	disabled: boolean;
-	onCancel?: () => void;
-	onDelete?: () => void;
-}) {
-	return (
-		<div className="flex items-center gap-2 border-current/15 border-b pb-2.5">
-			{/* Delete sits opposite Save and Cancel, out of reach of the thumb that just opened this. Safe at
-			    the top of the tab order too, because the first press only arms it. */}
-			{onDelete && (
-				<ArmedDelete onConfirm={onDelete} label="Delete" size="sm" />
-			)}
-			<div className="ml-auto flex items-center gap-2">
-				<Button type="submit" size="sm" disabled={pending || disabled}>
-					<Check className="size-3.5" /> {submitLabel}
-				</Button>
-				{onCancel && (
-					<Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-						<X className="size-3.5" /> Cancel
-					</Button>
-				)}
-			</div>
-		</div>
 	);
 }
 
@@ -2337,104 +1535,4 @@ function AddButton({
 
 function Empty({ children }: { children: ReactNode }) {
 	return <li className="py-4 text-muted-foreground text-sm">{children}</li>;
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<div className="flex flex-col gap-1">
-			<span className="text-muted-foreground text-xs">{label}</span>
-			{children}
-		</div>
-	);
-}
-
-function Pill({
-	active,
-	onClick,
-	children,
-}: {
-	active: boolean;
-	onClick: () => void;
-	children: ReactNode;
-}) {
-	return (
-		<button
-			type="button"
-			onClick={onClick}
-			aria-pressed={active}
-			className={`rounded-full border px-3 py-1 text-sm transition-colors max-md:h-11 max-md:flex-1 max-md:px-4 ${active ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:bg-secondary max-md:active:bg-secondary"}`}
-		>
-			{children}
-		</button>
-	);
-}
-
-function NativeSelect({
-	value,
-	onChange,
-	options,
-	sheetTitle,
-}: {
-	value: string;
-	onChange: (v: string) => void;
-	options: { value: string; label: string }[];
-	/** what the picker sheet is called on a phone — the field's label */
-	sheetTitle?: string;
-}) {
-	return (
-		<Select
-			value={value}
-			onValueChange={onChange}
-			options={options}
-			sheetTitle={sheetTitle}
-			aria-label={sheetTitle}
-			className="h-9 rounded-md"
-		/>
-	);
-}
-
-/**
- * An amount or rate field. On a phone it is a text field with the decimal keypad rather than
- * `type="number"`: the number type brings spinners, swallows a pasted "1,00,000" as empty, and on iOS opens
- * the full keyboard. On a desktop it stays the number field it was, arrow keys and all.
- */
-function decimalInput(phone: boolean) {
-	return phone
-		? ({ type: "text", inputMode: "decimal", ...NEXT_FIELD } as const)
-		: ({ type: "number" } as const);
-}
-
-/** Digits, one decimal point and a leading minus — what a typed or pasted figure is reduced to. */
-function numeric(v: string): string {
-	const cleaned = v.replace(/[^\d.-]/g, "");
-	const [whole = "", ...rest] = cleaned.split(".");
-	const sign = whole.startsWith("-") ? "-" : "";
-	const digits = whole.replace(/-/g, "");
-	return `${sign}${digits}${rest.length ? `.${rest.join("")}` : ""}`;
-}
-
-/**
- * The keyboard's return key says "Next" and does that: it moves to the next text field in the form rather
- * than submitting it, which is what Enter in a single-line field would otherwise do. Saving is the button.
- */
-const NEXT_FIELD = {
-	enterKeyHint: "next",
-	onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
-		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-		const form = e.currentTarget.form;
-		if (!form) return;
-		const inputs = [
-			...form.querySelectorAll<HTMLInputElement>(
-				"input:not([type=hidden]):not([tabindex='-1']):not(:disabled)",
-			),
-		];
-		const next = inputs[inputs.indexOf(e.currentTarget) + 1];
-		if (!next) return;
-		e.preventDefault();
-		next.focus();
-	},
-} as const;
-
-function str(n: number | undefined): string {
-	return n != null ? String(n) : "";
 }

@@ -60,6 +60,23 @@
 	--cat-4: #eda100; /* yellow */
 	--cat-5: #6b3db4; /* purple */
 
+	/*
+	 * Identity colours for Plan items (holdings, recurring expenses) — `ITEM_COLORS` in @money/shared. They
+	 * carry no data, only "this is the Netflix row", so unlike --cat-* they are not CVD-validated and need
+	 * not be: the name always sits beside the colour. Kept muted and close in lightness so fifteen of them
+	 * in a list read as one calm family rather than a sweet shop. Used as text on a ~16% tint of itself.
+	 */
+	--item-clay: oklch(0.56 0.13 40);
+	--item-amber: oklch(0.6 0.12 75);
+	--item-olive: oklch(0.56 0.1 115);
+	--item-sage: oklch(0.55 0.09 150);
+	--item-teal: oklch(0.55 0.08 195);
+	--item-sky: oklch(0.56 0.1 240);
+	--item-indigo: oklch(0.52 0.12 278);
+	--item-plum: oklch(0.52 0.12 320);
+	--item-rose: oklch(0.57 0.14 10);
+	--item-stone: oklch(0.52 0.015 70);
+
 	--radius: 0.75rem;
 }
 
@@ -98,6 +115,17 @@
 	--cat-3: #af535d; /* red */
 	--cat-4: #c98500; /* yellow */
 	--cat-5: #724bc4; /* purple */
+
+	--item-clay: oklch(0.76 0.11 40);
+	--item-amber: oklch(0.8 0.1 78);
+	--item-olive: oklch(0.78 0.09 115);
+	--item-sage: oklch(0.76 0.08 150);
+	--item-teal: oklch(0.76 0.07 195);
+	--item-sky: oklch(0.76 0.08 240);
+	--item-indigo: oklch(0.74 0.09 278);
+	--item-plum: oklch(0.74 0.1 320);
+	--item-rose: oklch(0.76 0.11 10);
+	--item-stone: oklch(0.76 0.015 70);
 }
 
 @theme inline {
