@@ -23,6 +23,7 @@ note (see 0011, revised 2026-07-19 before the KPI shipped).
 | [0015](0015-coverage-ladder-and-wealth.md) | Coverage ladder (cash ⊆ fixed ⊆ total) + investment grouping, payout tiers, auto-expiry, wealth rollup — *revises 0011* |
 | [0016](0016-runway-model.md) | Runway is modelled (return and inflation), not divided |
 | [0017](0017-claude-mcp-access.md) | Claude access: MCP endpoint inside the API, personal access tokens, sandboxed read-only SQL, OAuth deferred |
+| [0018](0018-recurring-payment-history.md) | Recurring payment history: an owner-kept ledger laid over the schedule; a new price applies from now on |
 
 These ADRs are the durable design record — the *why* behind every hard rule in `CLAUDE.md`. See
 `docs/roadmap.md` for phasing.

@@ -113,6 +113,13 @@
       "when": 1796740960000,
       "tag": "0015_item_color",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796989878483,
+      "tag": "0016_recurring_payments",
+      "breakpoints": true
     }
   ]
 }

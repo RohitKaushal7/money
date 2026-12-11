@@ -43,6 +43,7 @@ import {
 	tint,
 	todayISO,
 } from "./item-sheet";
+import { PaymentHistorySection } from "./payment-history";
 
 export type ExpenseCadence = "monthly" | "quarterly" | "half_yearly" | "yearly";
 
@@ -525,15 +526,24 @@ export function ExpenseSheet({
 				/>
 			</Group>
 
-			{paid > 0 && s.start && (
-				<History
-					count={paid}
-					since={s.start}
-					total={exp.amount * paid}
-					currency={s.currency}
-					upcoming={next != null}
+			{initial?.id ? (
+				<PaymentHistorySection
+					expenseId={Number(initial.id)}
 					accent={accent}
+					upcoming={next != null}
 				/>
+			) : (
+				paid > 0 &&
+				s.start && (
+					<History
+						count={paid}
+						since={s.start}
+						total={exp.amount * paid}
+						currency={s.currency}
+						upcoming={next != null}
+						accent={accent}
+					/>
+				)
 			)}
 
 			{onDelete && (
@@ -591,9 +601,9 @@ function DateEditor({
 const MAX_BARS = 24;
 
 /**
- * Every payment the schedule says has happened, one bar each, with the next one dashed. All bars are the
- * same height because the app only knows one price: varying them would invent a history it doesn't have.
- * Which is also why the caveat sits right under the figure rather than in a tooltip.
+ * For an expense not saved yet: every payment the schedule says has happened, one bar each, with the next
+ * one dashed. All bars are the same height because there is only one price so far. Once saved, the sheet
+ * shows the real, editable history instead (`PaymentHistorySection`).
  */
 function History({
 	count,

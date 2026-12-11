@@ -17,6 +17,7 @@ import { z } from "zod";
 import { protectedProcedure } from "../index";
 import { captureCoverageSnapshot, loadCoverageHistory } from "./coverage";
 import { loadRates } from "./currency";
+import { freezeEstimates, paymentProcedures } from "./payments";
 import { loadAfterTaxEnabled, loadKpiTaxRate } from "./tax";
 
 /**
@@ -107,6 +108,17 @@ function toRecurring(r: RecurringRow): RecurringExpense {
 		notes: r.notes ?? undefined,
 		color: r.color ?? undefined,
 	};
+}
+
+async function loadRecurring(
+	appDb: AppDb,
+	id: number,
+): Promise<RecurringExpense | null> {
+	const [row] = await appDb
+		.select()
+		.from(recurringExpenses)
+		.where(eq(recurringExpenses.id, id));
+	return row ? toRecurring(row) : null;
 }
 
 export async function listInvestments(appDb: AppDb): Promise<Investment[]> {
@@ -442,11 +454,36 @@ export const planRouter = {
 		.input(recurringInput.partial().merge(idInput))
 		.handler(async ({ context, input }) => {
 			const { id, ...rest } = input;
-			const [row] = await context.appDb
+			const update = context.appDb
 				.update(recurringExpenses)
 				.set(rest)
 				.where(eq(recurringExpenses.id, id))
 				.returning();
+
+			// A new price applies from now on. Payments that fell due since the expense was added and were never
+			// written down are drawn from the schedule at the current price, so before it changes they're stored
+			// at that price; otherwise last year's renewal would silently re-price to this year's.
+			const [currentRow] = await context.appDb
+				.select()
+				.from(recurringExpenses)
+				.where(eq(recurringExpenses.id, id));
+			const repriced =
+				currentRow != null &&
+				((rest.amount !== undefined && rest.amount !== currentRow.amount) ||
+					(rest.currency !== undefined &&
+						rest.currency !== currentRow.currency));
+			const freeze = repriced
+				? await freezeEstimates(
+						context.appDb,
+						toRecurring(currentRow),
+						todayISO(),
+						await loadRates(context.controlDb),
+						currentRow.createdAt.toISOString().slice(0, 10),
+					)
+				: [];
+			// One batch, one transaction. The frozen rows carry their amounts already, so order doesn't matter.
+			const [rows] = await context.appDb.batch([update, ...freeze]);
+			const [row] = rows;
 			return row ? toRecurring(row) : null;
 		}),
 	deleteRecurring: protectedProcedure
@@ -456,14 +493,17 @@ export const planRouter = {
 				entity: "recurring_expenses",
 				operation: "delete",
 				description:
-					"Delete one recurring expense from the owner's plan. Input: `id` (whole number, the expense's id). To keep it but stop counting it, set `active` to false with the edit tool instead. Undoable via the change log.",
+					"Delete one recurring expense from the owner's plan. Input: `id` (whole number, the expense's id). Its written-down payments are kept, in case the delete is undone. To keep it but stop counting it, set `active` to false with the edit tool instead. Undoable via the change log.",
 			},
 		})
 		.input(idInput)
 		.handler(async ({ context, input }) => {
+			// Its payments stay: the delete is undoable, and an undo brings the expense back with the same id.
 			await context.appDb
 				.delete(recurringExpenses)
 				.where(eq(recurringExpenses.id, input.id));
 			return { ok: true };
 		}),
+
+	...paymentProcedures({ loadExpense: loadRecurring, today: todayISO }),
 };

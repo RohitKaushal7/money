@@ -4,6 +4,7 @@ import {
 	real,
 	sqliteTable,
 	text,
+	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { timestamps } from "./_helpers";
 
@@ -94,6 +95,36 @@ export const recurringExpenses = sqliteTable("recurring_expenses", {
 	color: text("color"),
 	...timestamps,
 });
+
+/**
+ * The payments a recurring expense actually took, as the owner wrote them down — the history behind "how much
+ * have I paid for this", which the schedule alone gets wrong as soon as the price ever changed. Not matched
+ * to any statement. Merged over the schedule by `@money/shared`'s `paymentHistory`: a scheduled date with no
+ * row here is an estimate at today's price.
+ *
+ * No foreign key to `recurring_expenses`, on purpose: deleting an expense is undoable (the change log puts
+ * the row back with the same id), so its payments are left in place to come back with it. AUTOINCREMENT ids
+ * are never reused, so they can't attach to some other expense meanwhile.
+ */
+export const recurringPayments = sqliteTable(
+	"recurring_payments",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		expenseId: integer("expense_id").notNull(),
+		/** YYYY-MM-DD, the scheduled date this payment stands for; null = an extra charge outside the schedule */
+		dueDate: text("due_date"),
+		/** YYYY-MM-DD, when it was paid */
+		date: text("date").notNull(),
+		/** in `currency` */
+		amount: real("amount").notNull(),
+		currency: text("currency").notNull().default("INR"),
+		/** paid (the owner said so) | estimated (frozen by the app when the price changed) | skipped */
+		status: text("status").notNull().default("paid"),
+		note: text("note"),
+		...timestamps,
+	},
+	(t) => [uniqueIndex("rp_expense_due_idx").on(t.expenseId, t.dueDate)],
+);
 
 /** Manually-entered current values; the resolved valuation series is rebuilt in DuckDB (spec §5). */
 export const investmentValuationsManual = sqliteTable(

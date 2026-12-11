@@ -122,6 +122,26 @@ export function estimatedPaid(exp: RecurringExpense, today: string): number {
 }
 
 /**
+ * Every date the schedule says a payment fell on, the first one included, up to and including today (or the
+ * end date, whichever comes first), oldest first. Empty for an undated expense or one that hasn't started.
+ * Its length is {@link paymentsSoFar}.
+ */
+export function paymentDates(exp: RecurringExpense, today: string): string[] {
+	const months = MONTHS_PER_PERIOD[exp.cadence];
+	const anchor = parse(exp.startDate);
+	if (!months || !anchor) return [];
+	const n = paymentsSoFar(exp, today);
+	return Array.from({ length: n }, (_, i) =>
+		fmt(addPeriods(anchor, months, i)),
+	);
+}
+
+/** Months between this expense's payments, or null for a cadence with no schedule. */
+export function periodMonths(exp: RecurringExpense): number | null {
+	return MONTHS_PER_PERIOD[exp.cadence] ?? null;
+}
+
+/**
  * How many payments the schedule says have happened, the first one included, up to and including today
  * (or the end date, whichever comes first). 0 for an undated expense or one that hasn't started yet. The
  * same optimistic assumptions as {@link estimatedPaid}: nothing skipped, nothing missed.
