@@ -37,6 +37,7 @@ echo "==> Building + pushing ${IMAGE}:${SHA} and :latest for ${PLATFORMS}"
 if ! docker buildx build \
 	--platform "${PLATFORMS}" \
 	-f apps/server/Dockerfile \
+	--build-arg APP_VERSION="$(git describe --tags --always --dirty)" \
 	-t "${IMAGE}:${SHA}" \
 	-t "${IMAGE}:latest" \
 	--push .; then

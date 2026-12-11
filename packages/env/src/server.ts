@@ -21,6 +21,8 @@ export const env = createEnv({
 		VAPID_PUBLIC_KEY: z.string().optional(),
 		VAPID_PRIVATE_KEY: z.string().optional(),
 		VAPID_SUBJECT: z.string().optional(),
+		// The release this image was built from: the git tag (`git describe`), baked in by the Dockerfile.
+		APP_VERSION: z.string().default("dev"),
 	},
 	runtimeEnv: process.env,
 	skipValidation: !!process.env.SKIP_ENV_VALIDATION,

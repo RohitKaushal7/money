@@ -3,12 +3,14 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
-import pkg from "./package.json" with { type: "json" };
 
 export default defineConfig({
-	// The release this bundle was built from, shown in the account menu (bumped per deploy, root CLAUDE.md).
+	// The release this bundle was built from, shown in the account menu. The git tag is the version: the build
+	// hands it in as APP_VERSION (`git describe`, e.g. v1.8.0); "dev" when nothing did.
 	define: {
-		__APP_VERSION__: JSON.stringify(pkg.version),
+		__APP_VERSION__: JSON.stringify(
+			(process.env.APP_VERSION || "dev").replace(/^v/, ""),
+		),
 	},
 	server: {
 		port: 3001,

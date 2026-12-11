@@ -1,2 +1,2 @@
-/** The `apps/web/package.json` version this bundle was built from (Vite `define`). */
+/** The release this bundle was built from, from the git tag via APP_VERSION (Vite `define`); "dev" locally. */
 declare const __APP_VERSION__: string;

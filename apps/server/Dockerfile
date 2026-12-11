@@ -30,7 +30,10 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked bun instal
 # Build the web SPA with a relative server URL so the bundle is origin-portable (single-origin deploy).
 ARG VITE_SERVER_URL=/
 ENV VITE_SERVER_URL=$VITE_SERVER_URL
-RUN cd apps/web && bun run build
+# The release (the git tag, `git describe` on the machine that started the build: the context has no .git).
+# Declared after the install so a new version only rebuilds from here on.
+ARG APP_VERSION=dev
+RUN cd apps/web && APP_VERSION="$APP_VERSION" bun run build
 
 # ---------------------------------------------------------------------------------------------------------
 # Deps: the production node_modules for the TARGET architecture, resolved on the BUILD architecture. bun's
@@ -82,6 +85,9 @@ SH
 FROM oven/bun:1.3.14-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# The release the server reports (MCP server info); same value the SPA was built with.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 
 COPY --from=deps /app ./
 COPY --from=builder /app/apps/web/dist ./apps/web/dist

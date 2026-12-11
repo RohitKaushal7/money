@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { createContext, UNLOCK_HEADER } from "@money/api/context";
 import { handleMcp } from "@money/api/mcp/handler";
 import { startNotificationScheduler } from "@money/api/notifications/scheduler";
@@ -35,18 +34,9 @@ app.get("/healthz", (c) => c.text("OK"));
 
 app.on(["POST", "GET"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
-/** The deployed app's version — the web app's, which is what a release bumps. */
-function appVersion(): string {
-	try {
-		const pkg = JSON.parse(
-			readFileSync(new URL("../../web/package.json", import.meta.url), "utf8"),
-		) as { version?: string };
-		return pkg.version ?? "0.0.0";
-	} catch {
-		return "0.0.0";
-	}
-}
-const version = appVersion();
+/** The deployed release, from the git tag the image was built from (APP_VERSION, e.g. v1.8.0); "dev" locally. */
+// `?? "dev"`: with SKIP_ENV_VALIDATION (tests, the image build) t3-env applies no defaults.
+const version = (env.APP_VERSION ?? "dev").replace(/^v/, "");
 
 // Claude Code's MCP endpoint. Registered before the `/*` middleware below so a request here never builds a
 // cookie session or falls through to the SPA: /mcp authenticates with a Bearer access token and nothing else.

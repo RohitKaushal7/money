@@ -43,7 +43,7 @@ if [ ! -f .env ]; then
   echo "  cp .env.example .env  # then fill it in (openssl rand -base64 32 for BETTER_AUTH_SECRET)" >&2
   exit 1
 fi
-docker build -f src/apps/server/Dockerfile -t "${IMAGE}" src
+docker build -f src/apps/server/Dockerfile --build-arg APP_VERSION="${REV}" -t "${IMAGE}" src
 rm -rf src                # the image holds everything it runs; no stale tree left beside the data
 # --remove-orphans: renaming a compose service leaves the old container running and
 # unmanaged. That once stranded a second app process bind-mounting the same ./data,
