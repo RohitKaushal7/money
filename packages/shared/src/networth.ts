@@ -18,6 +18,8 @@ export interface NetworthLog {
 	value: number;
 	source?: "manual" | "computed";
 	note?: string;
+	/** today's computed value, on screen but not saved (see {@link withToday}) */
+	live?: boolean;
 }
 
 /** A point with its annualised growth vs the previous point resolved. */
@@ -97,4 +99,35 @@ export function networthSeries(logs: NetworthLog[]): NetworthSeries {
 		change: first && last ? last.value - first.value : null,
 		cagr,
 	};
+}
+
+/**
+ * The log with today's computed value on its end, so everything drawn from it (headline, growth, chart,
+ * runway, freedom) runs up to now instead of stopping at the last time someone pressed a button.
+ *
+ * The added point is marked `live`. Nothing is added when today is already logged at that value, give or take
+ * the paise no screen shows; when it is logged at a different one, the live value stands in for it. The newest
+ * log can be dated a day after `today` (the server's day is UTC), and the live point still goes last.
+ */
+export function withToday(
+	logs: NetworthLog[],
+	today: { asOf: string; value: number },
+): NetworthLog[] {
+	const newest = logs.reduce<NetworthLog | undefined>(
+		(a, b) => (!a || b.asOf > a.asOf ? b : a),
+		undefined,
+	);
+	const asOf = newest && newest.asOf > today.asOf ? newest.asOf : today.asOf;
+	if (newest?.asOf === asOf && isSameValue(newest.value, today.value)) {
+		return logs;
+	}
+	return [
+		...logs.filter((l) => l.asOf !== asOf),
+		{ asOf, value: today.value, live: true },
+	];
+}
+
+/** Equal to the rupee, which is as fine as net worth is ever shown. */
+function isSameValue(a: number, b: number): boolean {
+	return Math.abs(a - b) < 1;
 }

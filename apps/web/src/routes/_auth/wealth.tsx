@@ -447,7 +447,7 @@ function Metrics({ w }: { w: WealthSummary }) {
 		<section className="flex flex-col justify-center gap-6">
 			<div>
 				<p className="text-muted-foreground text-xs uppercase tracking-[0.2em] md:text-[0.65rem]">
-					Total wealth
+					Holdings
 				</p>
 				<p className="tnum font-display font-medium text-5xl leading-none">
 					{fmt(w.totalValue)}
@@ -513,8 +513,8 @@ function Metrics({ w }: { w: WealthSummary }) {
 						{fmt(w.maturedValue)}
 					</span>{" "}
 					<span className="text-muted-foreground">
-						matured and awaiting redeploy — record where it went on the Plan
-						page.
+						matured and awaiting redeploy, not counted above — record where it
+						went on the Plan page.
 					</span>
 				</div>
 			)}
@@ -524,9 +524,8 @@ function Metrics({ w }: { w: WealthSummary }) {
 
 /**
  * Runway under the same assumptions the chart is drawing (ADR-0016) — they share `usePreference`, so the
- * card and the curve cannot report different years. Anchored on the plan's total rather than the latest
- * logged net-worth point the chart uses; the two differ by whatever has moved since you last logged, which
- * is far below the tenth-of-a-year this displays.
+ * card and the curve cannot report different years. Anchored on the plan's total rather than the net worth
+ * the chart starts from; the two differ by the bank balance and anything matured.
  */
 function RunwayMetric({ w }: { w: WealthSummary }) {
 	const { assumptions, returnsOn, inflationOn, inflationRate } =

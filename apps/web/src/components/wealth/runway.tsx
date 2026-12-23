@@ -62,8 +62,8 @@ type Datum = {
 
 /**
  * The drawdown view (ADR-0016): your money going down over the years, given what it earns and what you
- * spend. Anchored to the latest *logged* net worth so the projection continues the history line rather than
- * starting from a slightly different number.
+ * spend. Anchored to the last point it is given, today's live net worth (or the last logged one when the range
+ * ends in the past), so the projection starts from the number in the headline.
  */
 export function RunwayView({ points }: { points: NetworthPoint[] }) {
 	const m = useMoney();

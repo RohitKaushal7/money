@@ -4,6 +4,7 @@ import {
 	type NetworthLog,
 	networthSeries,
 	stepGrowth,
+	withToday,
 } from "./networth";
 
 describe("daysBetween", () => {
@@ -94,5 +95,55 @@ describe("networthSeries", () => {
 		expect(one.points).toHaveLength(1);
 		expect(one.cagr).toBeNull();
 		expect(one.change).toBe(0);
+	});
+});
+
+describe("withToday (the live value on the end of the log)", () => {
+	const logs: NetworthLog[] = [
+		{ id: 1, asOf: "2026-01-05", value: 6_000_000 },
+		{ id: 2, asOf: "2026-11-20", value: 7_500_000 },
+	];
+
+	test("adds today as the last point, marked live", () => {
+		const out = withToday(logs, { asOf: "2026-12-23", value: 7_400_000 });
+		expect(out).toHaveLength(3);
+		expect(out.at(-1)).toEqual({
+			asOf: "2026-12-23",
+			value: 7_400_000,
+			live: true,
+		});
+		expect(logs).toHaveLength(2);
+	});
+
+	test("the headline growth then runs to today", () => {
+		const s = networthSeries(
+			withToday(logs, { asOf: "2026-12-23", value: 7_400_000 }),
+		);
+		expect(s.latest).toBe(7_400_000);
+		expect(s.change).toBe(1_400_000);
+		expect(s.points.at(-1)?.live).toBe(true);
+	});
+
+	test("an entry already logged today at the same rupee is left as it is", () => {
+		const out = withToday(logs, { asOf: "2026-11-20", value: 7_500_000.4 });
+		expect(out).toEqual(logs);
+	});
+
+	test("an entry logged today at another value gives way to the live one", () => {
+		const out = withToday(logs, { asOf: "2026-11-20", value: 7_450_000 });
+		expect(out.map((p) => p.value)).toEqual([6_000_000, 7_450_000]);
+		expect(out.at(-1)?.live).toBe(true);
+	});
+
+	test("today stays last when the newest log is a day ahead of the server's clock", () => {
+		const out = withToday(logs, { asOf: "2026-11-19", value: 7_450_000 });
+		expect(out.map((p) => p.asOf)).toEqual(["2026-01-05", "2026-11-20"]);
+		expect(out.at(-1)?.value).toBe(7_450_000);
+	});
+
+	test("an empty log is just today", () => {
+		expect(withToday([], { asOf: "2026-12-23", value: 5 })).toEqual([
+			{ asOf: "2026-12-23", value: 5, live: true },
+		]);
 	});
 });

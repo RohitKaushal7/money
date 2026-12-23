@@ -4,6 +4,7 @@ import {
 	type NetworthSeries,
 	networthSeries,
 	todayISODate,
+	withToday,
 } from "@money/shared";
 import { Button } from "@money/ui/components/button";
 import { Sheet } from "@money/ui/components/sheet";
@@ -16,6 +17,7 @@ import {
 	Bar,
 	Cell,
 	ComposedChart,
+	ReferenceDot,
 	ReferenceLine,
 	ResponsiveContainer,
 	Tooltip,
@@ -52,33 +54,54 @@ function fmtAxis(iso: string): string {
 	return d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
 }
 
+/** Net worth as `networth.today` computes it: what "Log" would save. */
+type Today = {
+	asOf: string;
+	value: number;
+	cashAsOf: string | null;
+	cash: number;
+	invested: number;
+};
+
+/**
+ * The headline is what you are worth now, not what you last wrote down: the log only moves when someone
+ * presses a button, so on its own it goes stale without saying so. Everything on the card (growth, chart,
+ * runway, freedom) runs to that live number; only the table below lists the saved entries alone. A date range
+ * that ended before today has no "now" in it, and shows its own last entry with the date.
+ */
 export function NetWorthOverTime() {
 	const q = useQuery(orpc.networth.list.queryOptions());
+	const live = useQuery(orpc.networth.today.queryOptions());
 	const m = useMoney();
 	const isPhone = useIsPhone();
 	const [range, setRange] = useState<DateRange>({});
 	const [mode, setMode] = usePreference("wealth.chartMode");
 	const s = q.data as NetworthSeries | undefined;
+	const today = live.data as Today | undefined;
 
-	if (q.isLoading) {
+	if (q.isLoading || live.isLoading) {
 		return <div className="h-72 animate-pulse rounded-2xl bg-muted/40" />;
 	}
 	if (!s || s.points.length === 0) {
-		return <EmptyNetWorth />;
+		return <EmptyNetWorth today={today} />;
 	}
 
 	// filter to the selected range and recompute growth/CAGR so the whole card reflects the window
-	const inRange = (p: NetworthPoint) =>
-		(!range.from || p.asOf >= range.from) && (!range.to || p.asOf <= range.to);
-	const view = networthSeries(
-		s.points.filter(inRange).map((p) => ({
+	const within = (asOf: string) =>
+		(!range.from || asOf >= range.from) && (!range.to || asOf <= range.to);
+	const logs = s.points
+		.filter((p) => within(p.asOf))
+		.map((p) => ({
 			id: p.id,
 			asOf: p.asOf,
 			value: p.value,
 			source: p.source,
 			note: p.note,
-		})),
-	);
+		}));
+	const logged = networthSeries(logs);
+	// The device's day decides, because that is the day the range picker was resolved on.
+	const now = today && within(todayISODate()) ? today : undefined;
+	const view = now ? networthSeries(withToday(logs, now)) : logged;
 	const hasPoints = view.points.length > 0;
 	const up = (view.cagr ?? 0) >= 0;
 	const accent = up ? COVERED : UNCOVERED;
@@ -88,11 +111,13 @@ export function NetWorthOverTime() {
 			<div className="flex flex-wrap items-end justify-between gap-4">
 				<div>
 					<p className="text-muted-foreground text-xs uppercase tracking-[0.2em] md:text-[0.65rem]">
-						Net worth over time
+						{now || !hasPoints
+							? "Net worth today"
+							: `Net worth on ${formatDate(view.points.at(-1)?.asOf ?? "")}`}
 					</p>
 					<div className="mt-1 flex items-baseline gap-3">
 						<span className="tnum font-display font-medium text-4xl leading-none">
-							{m.fmt(view.latest ?? 0)}
+							{hasPoints ? m.fmt(view.latest ?? 0) : "—"}
 						</span>
 						{view.cagr != null && (
 							<span
@@ -109,7 +134,7 @@ export function NetWorthOverTime() {
 							</span>
 						)}
 					</div>
-					{view.change != null && view.first != null && (
+					{view.change != null && view.points.length > 1 && (
 						<p className="mt-1 text-muted-foreground text-sm">
 							<span className="tnum text-foreground/70">
 								{view.change >= 0 ? "+" : "−"}
@@ -119,10 +144,11 @@ export function NetWorthOverTime() {
 							annually
 						</p>
 					)}
+					{now && <SinceLastLog today={now} last={s.points.at(-1)} />}
 				</div>
 				{!isPhone && (
 					<div className="flex flex-col items-end gap-2">
-						<Controls />
+						<Controls today={today} last={s.points.at(-1)} />
 						<div className="flex items-center gap-2">
 							<ModeSwitch mode={mode} onChange={setMode} />
 							<DateRangePicker defaultPreset="last-12m" onChange={setRange} />
@@ -135,7 +161,7 @@ export function NetWorthOverTime() {
 			    and logging is what you came here to do, so it gets a full-width thumb target. */}
 			{isPhone && (
 				<div className="-mt-2 flex flex-col gap-3">
-					<PhoneControls />
+					<PhoneControls today={today} last={s.points.at(-1)} />
 					<TabBar
 						tabs={MODE_TABS}
 						active={mode}
@@ -146,23 +172,64 @@ export function NetWorthOverTime() {
 				</div>
 			)}
 
-			{hasPoints ? (
-				<>
-					{mode === "runway" ? (
-						<RunwayView points={view.points} />
-					) : mode === "freedom" ? (
-						<FreedomView points={view.points} />
-					) : (
-						<NetWorthChart points={view.points} />
-					)}
-					<NetWorthLog points={view.points} />
-				</>
+			{/* Runway and Freedom look forward from today, so they need no entry in the range. History does. */}
+			{mode === "runway" && hasPoints ? (
+				<RunwayView points={view.points} />
+			) : mode === "freedom" && hasPoints ? (
+				<FreedomView points={view.points} />
+			) : logs.length > 0 ? (
+				<NetWorthChart points={view.points} />
 			) : (
 				<p className="rounded-xl border border-border border-dashed px-6 py-10 text-center text-muted-foreground text-sm">
 					No net-worth entries in this range.
 				</p>
 			)}
+			{logs.length > 0 && <NetWorthLog points={logged.points} />}
 		</section>
+	);
+}
+
+/** Is today's entry already in the log at the value the page is showing? Then there is nothing to log. */
+const isLogged = (today: Today, last: NetworthPoint | undefined) =>
+	last != null && !withToday([last], today).some((p) => p.live);
+
+/** What moved since the last entry, and what today's number is made of, including how old its bank leg is. */
+function SinceLastLog({
+	today,
+	last,
+}: {
+	today: Today;
+	last: NetworthPoint | undefined;
+}) {
+	const m = useMoney();
+	const diff = last ? today.value - last.value : 0;
+	return (
+		<div className="text-muted-foreground text-sm">
+			{last && !isLogged(today, last) && (
+				<p>
+					<span
+						className="tnum"
+						style={{ color: diff >= 0 ? COVERED : UNCOVERED }}
+					>
+						{diff >= 0 ? "+" : "−"}
+						{m.fmt(Math.abs(diff))}
+					</span>{" "}
+					since your last log, {formatDate(last.asOf)}
+				</p>
+			)}
+			<p>
+				Holdings <span className="tnum">{m.fmt(today.invested)}</span>
+				{today.cashAsOf && (
+					<>
+						{" "}
+						+ bank <span className="tnum">{m.fmt(today.cash)}</span>{" "}
+						<span className="whitespace-nowrap">
+							({formatDate(today.cashAsOf)})
+						</span>
+					</>
+				)}
+			</p>
+		</div>
 	);
 }
 
@@ -210,6 +277,12 @@ type ChartDatum = {
 	/** epoch ms — the x position, so spacing is proportional to real elapsed time */
 	t: number;
 	value: number;
+	/** the saved line: every logged point */
+	logged: number | null;
+	/** the dashed line, from the last saved point to today's unsaved one; only those two have it */
+	pending: number | null;
+	/** today's value, not in the log yet */
+	live: boolean;
 	growthPct: number | null;
 };
 
@@ -220,12 +293,20 @@ function NetWorthChart({ points }: { points: NetworthPoint[] }) {
 		fontSize: useIsPhone() ? 12 : 11,
 		fill: "var(--muted-foreground)",
 	};
-	const data: ChartDatum[] = points.map((p) => ({
+	const live = points.at(-1)?.live ? points.at(-1) : undefined;
+	const data: ChartDatum[] = points.map((p, i) => ({
 		asOf: p.asOf,
 		t: new Date(p.asOf).getTime(),
 		value: p.value,
-		growthPct: p.growth == null ? null : p.growth * 100,
+		logged: p.live ? null : p.value,
+		pending: live && i >= points.length - 2 ? p.value : null,
+		live: p.live === true,
+		// No bar for today: a few days' drift, annualised, is a tower that vanishes on the next visit.
+		growthPct: p.growth == null || p.live ? null : p.growth * 100,
 	}));
+	const prev = points.at(-2);
+	const pendingTone =
+		live && prev && live.value < prev.value ? UNCOVERED : COVERED;
 
 	return (
 		<div className="h-72 w-full">
@@ -287,7 +368,7 @@ function NetWorthChart({ points }: { points: NetworthPoint[] }) {
 					<Area
 						yAxisId="value"
 						type="monotone"
-						dataKey="value"
+						dataKey="logged"
 						stroke={COVERED}
 						strokeWidth={2}
 						fill="url(#nwFill)"
@@ -295,6 +376,29 @@ function NetWorthChart({ points }: { points: NetworthPoint[] }) {
 						dot={false}
 						activeDot={{ r: 4, fill: COVERED }}
 					/>
+					<Area
+						yAxisId="value"
+						type="linear"
+						dataKey="pending"
+						stroke={pendingTone}
+						strokeWidth={2}
+						strokeDasharray="4 4"
+						fill="none"
+						isAnimationActive={false}
+						dot={false}
+						activeDot={false}
+					/>
+					{live && (
+						<ReferenceDot
+							yAxisId="value"
+							x={new Date(live.asOf).getTime()}
+							y={live.value}
+							r={4.5}
+							fill="var(--background)"
+							stroke={pendingTone}
+							strokeWidth={2}
+						/>
+					)}
 				</ComposedChart>
 			</ResponsiveContainer>
 		</div>
@@ -318,6 +422,9 @@ function NetWorthTip({
 		<div className="rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-md">
 			<p className="font-medium text-sm">{formatDate(d.asOf)}</p>
 			<p className="tnum mt-0.5 text-sm">{fmt(d.value)}</p>
+			{d.live && (
+				<p className="text-muted-foreground text-xs">Today, not logged yet</p>
+			)}
 			{d.growthPct != null && (
 				<p className="tnum text-xs" style={{ color: up ? COVERED : UNCOVERED }}>
 					{signedPct(d.growthPct / 100)} annualised
@@ -394,6 +501,24 @@ function NetWorthLog({ points }: { points: NetworthPoint[] }) {
 	);
 }
 
+/** What the log button needs: today's number, and the newest entry to compare it with. */
+type LogState = { today?: Today; last?: NetworthPoint };
+
+/**
+ * The log button's words. It names the amount it will save, says so when today is already in, and calls
+ * replacing an entry made earlier today an update. Without a live number it can only offer to work one out.
+ */
+function useLogLabel({ today, last }: LogState): {
+	label: string;
+	done: boolean;
+} {
+	const m = useMoney();
+	if (!today) return { label: "Log today", done: false };
+	if (isLogged(today, last)) return { label: "Logged today", done: true };
+	const verb = last && last.asOf >= today.asOf ? "Update to" : "Log";
+	return { label: `${verb} ${m.fmt(today.value)}`, done: false };
+}
+
 /**
  * "Log today" and "Add entry", shared by the desktop controls and the phone ones so the two can't disagree
  * about what a valid entry is.
@@ -442,7 +567,8 @@ function useEntryForm() {
 	};
 }
 
-function Controls() {
+function Controls(state: LogState) {
+	const log = useLogLabel(state);
 	const {
 		open,
 		setOpen,
@@ -461,10 +587,10 @@ function Controls() {
 				<button
 					type="button"
 					onClick={() => logToday.mutate(undefined)}
-					disabled={logToday.isPending}
-					className="rounded-full border border-border px-3.5 py-1.5 font-medium text-xs transition-colors hover:bg-secondary disabled:opacity-50"
+					disabled={logToday.isPending || log.done}
+					className="tnum rounded-full border border-border px-3.5 py-1.5 font-medium text-xs transition-colors hover:bg-secondary disabled:opacity-50"
 				>
-					{logToday.isPending ? "Logging…" : "Log today"}
+					{logToday.isPending ? "Logging…" : log.label}
 				</button>
 				<button
 					type="button"
@@ -512,20 +638,21 @@ function Controls() {
  * filled button; a back-dated entry is the rarer secondary, and its form opens in a sheet instead of
  * unfolding inline where the keyboard would cover it.
  */
-function PhoneControls() {
+function PhoneControls(state: LogState) {
 	const f = useEntryForm();
+	const log = useLogLabel(state);
 	return (
 		<>
 			<div className="flex gap-2">
 				<Button
 					size="lg"
-					className="h-12 flex-1 rounded-xl text-base"
+					className="tnum h-12 flex-1 rounded-xl text-base"
 					onClick={() =>
 						f.logToday.mutate(undefined, { onSuccess: () => haptics.saved() })
 					}
-					disabled={f.logToday.isPending}
+					disabled={f.logToday.isPending || log.done}
 				>
-					{f.logToday.isPending ? "Logging…" : "Log today"}
+					{f.logToday.isPending ? "Logging…" : log.label}
 				</Button>
 				<Button
 					size="lg"
@@ -825,8 +952,9 @@ function EntrySheet({
 	);
 }
 
-function EmptyNetWorth() {
+function EmptyNetWorth({ today }: { today: Today | undefined }) {
 	const qc = useQueryClient();
+	const m = useMoney();
 	const logToday = useMutation({
 		...orpc.networth.logToday.mutationOptions(),
 		onSuccess: () => qc.invalidateQueries(),
@@ -836,8 +964,8 @@ function EmptyNetWorth() {
 			<p className="font-display font-medium text-xl">No net-worth log yet</p>
 			<p className="max-w-md text-muted-foreground text-sm">
 				Log a point to start the trend — each new point shows the annualised
-				growth since the last. "Log today" captures your cash balance plus every
-				holding's current value automatically.
+				growth since the last. It adds up your bank balance and every holding's
+				current value for you.
 			</p>
 			<button
 				type="button"
@@ -845,7 +973,11 @@ function EmptyNetWorth() {
 				disabled={logToday.isPending}
 				className="rounded-lg bg-foreground px-4 py-2 font-medium text-background text-sm disabled:opacity-50 max-md:h-12 max-md:w-full max-md:rounded-xl max-md:text-base"
 			>
-				{logToday.isPending ? "Logging…" : "Log today's net worth →"}
+				{logToday.isPending
+					? "Logging…"
+					: today && today.value > 0
+						? `Log today's net worth, ${m.fmt(today.value)}`
+						: "Log today's net worth"}
 			</button>
 		</section>
 	);
