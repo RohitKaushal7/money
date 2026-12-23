@@ -32,6 +32,11 @@ import { TaxModeChip } from "@/components/tax-mode-chip";
 import { MoneyNative, useMoney } from "@/lib/currency";
 import { formatRate } from "@/lib/format";
 import { haptics } from "@/lib/haptics";
+import {
+	type HoldingSort,
+	soonestMaturing,
+	sortRollups,
+} from "@/lib/holding-sort";
 import { useIsDesktop } from "@/lib/media";
 import { usePlanPeriod } from "@/lib/period";
 import { platformLabel, platformsOf } from "@/lib/platforms";
@@ -887,6 +892,7 @@ function IncomingColumn({
 	onClosed: () => void;
 }) {
 	const sheet = useItemSheet(openId, onClosed);
+	const [sort, setSort] = usePreference("plan.holdingSort");
 	const add = useMutation({
 		...orpc.plan.addInvestment.mutationOptions(),
 		onSuccess: saved(onDone),
@@ -913,7 +919,16 @@ function IncomingColumn({
 	return (
 		<section className="flex flex-col">
 			{desktop ? (
-				<ColHeader tone={IN} label="Incoming" total={total} />
+				<>
+					<ColHeader tone={IN} label="Incoming" total={total} />
+					<div className="flex py-1.5">
+						<SortButton
+							options={HOLDING_SORTS}
+							value={sort}
+							onChange={setSort}
+						/>
+					</div>
+				</>
 			) : (
 				<PhoneListBar
 					caption={countLabel(
@@ -922,16 +937,24 @@ function IncomingColumn({
 					)}
 					addLabel="Add holding"
 					onAdd={() => sheet.show(null)}
-				/>
+				>
+					<SortButton
+						options={HOLDING_SORTS}
+						value={sort}
+						onChange={setSort}
+						phone
+					/>
+				</PhoneListBar>
 			)}
 			<ul className="flex flex-col">
 				{rollups.length === 0 && <Empty>No holdings yet.</Empty>}
-				{rollups.map((r) =>
+				{sortRollups(rollups, sort).map((r) =>
 					r.group ? (
 						<GroupRow
 							key={`g:${r.group}`}
 							rollup={r}
 							pct={(r.monthly / max) * 100}
+							byMaturity={sort === "maturity"}
 							onEdit={sheet.show}
 						/>
 					) : (
@@ -1020,10 +1043,13 @@ function StandaloneRow({
 function GroupRow({
 	rollup,
 	pct,
+	byMaturity,
 	onEdit,
 }: {
 	rollup: Rollup;
 	pct: number;
+	/** the list is a timeline: show the soonest maturity inside, which is what placed the group here */
+	byMaturity: boolean;
 	onEdit: (id: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
@@ -1046,10 +1072,15 @@ function GroupRow({
 					<Monogram name={rollup.name} />
 					<span className="min-w-0">
 						<span className="block truncate font-medium">{rollup.name}</span>
-						<span className="block truncate text-muted-foreground text-xs">
-							{countLabel(rollup.members.length, "holding")}
-							{rollup.rate != null ? ` · ${formatRate(rollup.rate)} wtd` : ""}
-							{withPlatform(platformLabel(platforms, rollup.name))}
+						<span className="flex items-center gap-2 text-muted-foreground text-xs">
+							<span className="truncate">
+								{countLabel(rollup.members.length, "holding")}
+								{rollup.rate != null ? ` · ${formatRate(rollup.rate)} wtd` : ""}
+								{withPlatform(platformLabel(platforms, rollup.name))}
+							</span>
+							{byMaturity && (
+								<MaturityMini inv={soonestMaturing(rollup.members)} />
+							)}
 						</span>
 					</span>
 				</button>
@@ -1205,7 +1236,11 @@ function OutgoingColumn({
 				<>
 					<ColHeader tone={OUT} label="Outgoing" total={total} side="right" />
 					<div className="flex justify-end py-1.5">
-						<SortButton value={sort} onChange={setSort} />
+						<SortButton
+							options={EXPENSE_SORTS}
+							value={sort}
+							onChange={setSort}
+						/>
 					</div>
 				</>
 			) : (
@@ -1214,7 +1249,12 @@ function OutgoingColumn({
 					addLabel="Add recurring expense"
 					onAdd={() => sheet.show(null)}
 				>
-					<SortButton value={sort} onChange={setSort} phone />
+					<SortButton
+						options={EXPENSE_SORTS}
+						value={sort}
+						onChange={setSort}
+						phone
+					/>
 				</PhoneListBar>
 			)}
 			<ul className="flex flex-col">
@@ -1274,34 +1314,59 @@ function OutgoingColumn({
 	);
 }
 
-const SORTS = {
-	size: { label: "Biggest", next: "due" },
-	due: { label: "Next due", next: "name" },
-	name: { label: "A–Z", next: "size" },
-} as const;
+/** One way to order a list. A tap on the sort button moves to the next in the array; the first is the default. */
+type SortOption<K extends string> = { key: K; label: string };
+
+/** Biggest first (what is this costing me), next due (what is about to leave), A–Z (where is it). */
+const EXPENSE_SORTS: SortOption<"size" | "due" | "name">[] = [
+	{ key: "size", label: "Biggest" },
+	{ key: "due", label: "Next due" },
+	{ key: "name", label: "A–Z" },
+];
 
 /**
- * How the expense list is ordered, cycled with one tap: biggest first (what is this costing me), next due
- * (what is about to leave), A–Z (where is it). It sits above the list rather than in the column header
+ * Value (where the money sits), earning (what pays the bills), rate (what is working hardest), maturing
+ * (what needs redeploying next), A–Z. Not "Biggest": the row's bar measures the monthly return, so on this
+ * side that word could mean either figure.
+ */
+const HOLDING_SORTS: SortOption<HoldingSort>[] = [
+	{ key: "value", label: "Highest value" },
+	{ key: "monthly", label: "Top earning" },
+	{ key: "rate", label: "Best rate" },
+	{ key: "maturity", label: "Maturing" },
+	{ key: "name", label: "A–Z" },
+];
+
+/**
+ * How a list is ordered, cycled with one tap. It sits above the list rather than in the column header
  * because on a phone that header isn't rendered (the tab bar stands in for it).
  */
-function SortButton({
+function SortButton<K extends string>({
+	options,
 	value,
 	onChange,
 	phone,
 }: {
-	value: "size" | "due" | "name";
-	onChange: (v: "size" | "due" | "name") => void;
+	options: SortOption<K>[];
+	value: K;
+	onChange: (v: K) => void;
 	/** a 44px pill in the phone list bar, rather than a small chip on its own line */
 	phone?: boolean;
 }) {
-	const cur = SORTS[value] ?? SORTS.size;
+	// an unknown stored value reads as the default, the first option
+	const at = Math.max(
+		0,
+		options.findIndex((o) => o.key === value),
+	);
+	const cur = options[at];
+	const next = options[(at + 1) % options.length];
+	if (!cur || !next) return null;
 	return (
 		<button
 			type="button"
 			onClick={() => {
 				haptics.selected();
-				onChange(cur.next);
+				onChange(next.key);
 			}}
 			title="Change the order"
 			aria-label={`Sorted by ${cur.label}. Tap to change.`}
