@@ -3,6 +3,7 @@ import {
 	daysBetween,
 	type NetworthLog,
 	networthSeries,
+	partChanges,
 	stepGrowth,
 	withToday,
 } from "./networth";
@@ -145,5 +146,66 @@ describe("withToday (the live value on the end of the log)", () => {
 		expect(withToday([], { asOf: "2026-12-23", value: 5 })).toEqual([
 			{ asOf: "2026-12-23", value: 5, live: true },
 		]);
+	});
+});
+
+describe("change and monthly pace", () => {
+	const s = networthSeries([
+		{ asOf: "2026-01-05", value: 5_991_309 },
+		{ asOf: "2026-07-19", value: 6_962_056 },
+		{ asOf: "2026-08-20", value: 7_106_911 },
+		{ asOf: "2026-08-30", value: 7_100_911 },
+	]);
+
+	test("the change is plain rupees since the previous entry", () => {
+		expect(s.points.map((p) => p.change)).toEqual([
+			null,
+			970_747,
+			144_855,
+			-6_000,
+		]);
+	});
+
+	test("pace puts gaps of different lengths on one monthly scale", () => {
+		expect(s.points[0]?.pace).toBeNull();
+		expect(s.points[1]?.pace).toBeCloseTo((970_747 / 195) * (365 / 12), 2);
+		expect(s.points[2]?.pace).toBeCloseTo((144_855 / 32) * (365 / 12), 2);
+		expect(s.points[3]?.pace).toBeCloseTo(-18_250, 2);
+	});
+});
+
+describe("partChanges (why it moved)", () => {
+	const prev = [
+		{ name: "Bonds", kind: "holding" as const, value: 1_600_000 },
+		{ name: "Gold", kind: "holding" as const, value: 50_000 },
+		{ name: "Bank", kind: "bank" as const, value: 20_000 },
+	];
+	const curr = [
+		{ name: "Bonds", kind: "holding" as const, value: 1_610_000 },
+		{ name: "Savings", kind: "holding" as const, value: 157_000 },
+		{ name: "Bank", kind: "bank" as const, value: 12_000 },
+	];
+
+	test("biggest mover first; a new part and a gone one both count in full", () => {
+		expect(partChanges(curr, prev)).toEqual([
+			{ name: "Savings", kind: "holding", value: 157_000, change: 157_000 },
+			{ name: "Gold", kind: "holding", value: 0, change: -50_000 },
+			{ name: "Bonds", kind: "holding", value: 1_610_000, change: 10_000 },
+			{ name: "Bank", kind: "bank", value: 12_000, change: -8_000 },
+		]);
+	});
+
+	test("with no earlier breakdown there is no change to give, so largest first", () => {
+		const out = partChanges(curr, undefined);
+		expect(out.map((p) => p.name)).toEqual(["Bonds", "Savings", "Bank"]);
+		expect(out.every((p) => p.change === null)).toBe(true);
+	});
+
+	test("a holding called Bank is not the bank", () => {
+		const out = partChanges(
+			[{ name: "Bank", kind: "holding", value: 5 }],
+			[{ name: "Bank", kind: "bank", value: 5 }],
+		);
+		expect(out).toHaveLength(2);
 	});
 });

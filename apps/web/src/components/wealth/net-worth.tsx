@@ -3,6 +3,7 @@ import {
 	type NetworthPoint,
 	type NetworthSeries,
 	networthSeries,
+	partChanges,
 	todayISODate,
 	withToday,
 } from "@money/shared";
@@ -10,7 +11,13 @@ import { Button } from "@money/ui/components/button";
 import { Sheet } from "@money/ui/components/sheet";
 import { useIsPhone } from "@money/ui/hooks/use-media-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Plus, TrendingDown, TrendingUp } from "lucide-react";
+import {
+	ChevronDown,
+	ChevronRight,
+	Plus,
+	TrendingDown,
+	TrendingUp,
+} from "lucide-react";
 import { useState } from "react";
 import {
 	Area,
@@ -98,10 +105,15 @@ export function NetWorthOverTime() {
 			source: p.source,
 			note: p.note,
 		}));
-	const logged = networthSeries(logs);
+	// The table measures each entry against the one really before it, which the range may have left out.
+	const rows = s.points
+		.map((point, i) => ({ point, prev: s.points[i - 1] }))
+		.filter(({ point }) => within(point.asOf));
 	// The device's day decides, because that is the day the range picker was resolved on.
 	const now = today && within(todayISODate()) ? today : undefined;
-	const view = now ? networthSeries(withToday(logs, now)) : logged;
+	const view = now
+		? networthSeries(withToday(logs, now))
+		: networthSeries(logs);
 	const hasPoints = view.points.length > 0;
 	const up = (view.cagr ?? 0) >= 0;
 	const accent = up ? COVERED : UNCOVERED;
@@ -184,7 +196,7 @@ export function NetWorthOverTime() {
 					No net-worth entries in this range.
 				</p>
 			)}
-			{logs.length > 0 && <NetWorthLog points={logged.points} />}
+			{rows.length > 0 && <NetWorthLog rows={rows} />}
 		</section>
 	);
 }
@@ -434,70 +446,181 @@ function NetWorthTip({
 	);
 }
 
-function NetWorthLog({ points }: { points: NetworthPoint[] }) {
+/** An entry and the one before it in the whole log, which is what its change is measured from. */
+type LogRow = { point: NetworthPoint; prev: NetworthPoint | undefined };
+
+const toneOf = (n: number | null) =>
+	n == null ? "var(--muted-foreground)" : n >= 0 ? COVERED : UNCOVERED;
+
+/** "+₹39,648" / "−₹8,000", or a dash when there is nothing before it to compare with. */
+function signed(n: number | null, fmt: (inr: number) => string): string {
+	if (n == null) return "—";
+	return `${n >= 0 ? "+" : "−"}${fmt(Math.abs(n))}`;
+}
+
+const daysLabel = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+
+/** Computed entries are the norm, so it is the hand-typed one that gets a tag. */
+function ByHand({ point }: { point: NetworthPoint }) {
+	if (point.source === "computed") return null;
+	return (
+		<span className="shrink-0 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs md:text-[0.6rem]">
+			by hand
+		</span>
+	);
+}
+
+/**
+ * What an entry was made of, and what each part did since the entry before. Changes need a breakdown on both
+ * entries; the first one ever saved has only sizes.
+ */
+function Breakdown({ row }: { row: LogRow }) {
+	const m = useMoney();
+	const parts = partChanges(row.point.breakdown ?? [], row.prev?.breakdown);
+	return (
+		<ul className="grid @lg:grid-cols-2 grid-cols-1 gap-x-8 gap-y-1.5 text-sm md:text-xs">
+			{parts.map((p) => (
+				<li
+					key={`${p.kind}:${p.name}`}
+					className="flex items-baseline justify-between gap-3"
+				>
+					<span className="min-w-0 truncate text-muted-foreground">
+						{p.name}
+					</span>
+					<span className="tnum flex shrink-0 gap-3">
+						{p.change != null && Math.abs(p.change) >= 1 && (
+							<span style={{ color: toneOf(p.change) }}>
+								{signed(p.change, m.fmt)}
+							</span>
+						)}
+						<span className="min-w-20 text-right md:min-w-16">
+							{m.fmt(p.value)}
+						</span>
+					</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/**
+ * The columns, dropped from the least telling up as the card narrows (the sidebar leaves a small desktop
+ * window about 460px): growth and the pace bar first, then pace. The delete track is `auto` so an armed row
+ * can grow.
+ */
+const LOG_GRID =
+	"grid grid-cols-[minmax(0,1fr)_5.5rem_6rem_auto] items-center gap-3 @lg:grid-cols-[minmax(0,1fr)_5.5rem_6rem_6.5rem_auto] @2xl:grid-cols-[minmax(0,1fr)_7rem_7.5rem_11.5rem_5.5rem_auto]";
+
+function NetWorthLog({ rows: chronological }: { rows: LogRow[] }) {
+	const isPhone = useIsPhone();
+	// newest first — a log reads top-down from "now"
+	const rows = [...chronological].reverse();
+
+	if (isPhone) return <PhoneLog rows={rows} />;
+
+	const maxPace = Math.max(1, ...rows.map((r) => Math.abs(r.point.pace ?? 0)));
+	return (
+		<div className="@container overflow-hidden rounded-xl border border-border">
+			<div
+				className={`${LOG_GRID} border-border border-b bg-muted/30 px-4 py-2 text-right text-[0.65rem] text-muted-foreground uppercase tracking-[0.15em]`}
+			>
+				<span className="text-left">Date</span>
+				<span>Value</span>
+				<span className="whitespace-nowrap">Change</span>
+				<span className="@lg:block hidden whitespace-nowrap">Pace /mo</span>
+				<span className="@2xl:block hidden whitespace-nowrap">Growth /yr</span>
+				{/* Reserves the delete column's idle width. */}
+				<span className="w-6" />
+			</div>
+			<ul className="max-h-[28rem] divide-y divide-border overflow-y-auto">
+				{rows.map((row) => (
+					<DesktopLogRow key={row.point.asOf} row={row} maxPace={maxPace} />
+				))}
+			</ul>
+		</div>
+	);
+}
+
+function DesktopLogRow({ row, maxPace }: { row: LogRow; maxPace: number }) {
 	const qc = useQueryClient();
 	const m = useMoney();
-	const isPhone = useIsPhone();
+	const [open, setOpen] = useState(false);
 	const remove = useMutation({
 		...orpc.networth.remove.mutationOptions(),
 		onSuccess: () => qc.invalidateQueries(),
 	});
-	// newest first — a log reads top-down from "now"
-	const rows = [...points].reverse();
-
-	if (isPhone) return <PhoneLog rows={rows} />;
-
+	const p = row.point;
+	const date = (
+		<>
+			<span className="tnum whitespace-nowrap">{formatDate(p.asOf)}</span>
+			<ByHand point={p} />
+		</>
+	);
 	return (
-		<div className="overflow-hidden rounded-xl border border-border">
-			<div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 border-border border-b bg-muted/30 px-4 py-2 text-[0.65rem] text-muted-foreground uppercase tracking-[0.15em]">
-				<span>Date</span>
-				<span className="text-right">Value</span>
-				<span className="w-20 text-right">Growth /yr</span>
-				{/* Reserves the delete column's idle width — the track is `auto` so an armed row can grow. */}
-				<span className="w-6" />
+		<li className="text-sm hover:bg-secondary/20">
+			<div className={`${LOG_GRID} relative px-4 py-2 text-right`}>
+				{/* The chevron's track is reserved on every row, so dates line up whether or not a row opens. The
+				    button's hit area is stretched over the row; the delete sits above it. */}
+				{p.breakdown ? (
+					<button
+						type="button"
+						onClick={() => setOpen((o) => !o)}
+						aria-expanded={open}
+						title="What it was made of"
+						className="flex min-w-0 cursor-pointer items-center gap-2 text-left after:absolute after:inset-0"
+					>
+						<ChevronRight
+							className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+						/>
+						{date}
+					</button>
+				) : (
+					<span className="flex min-w-0 items-center gap-2 pl-[1.375rem] text-left">
+						{date}
+					</span>
+				)}
+				<span className="tnum">{m.fmt(p.value)}</span>
+				<span className="flex flex-col">
+					<span className="tnum" style={{ color: toneOf(p.change) }}>
+						{signed(p.change, m.fmt)}
+					</span>
+					{p.days != null && (
+						<span className="tnum text-muted-foreground text-xs">
+							{daysLabel(p.days)}
+						</span>
+					)}
+				</span>
+				<span className="@lg:flex hidden items-center justify-end gap-2.5">
+					<span className="tnum">{signed(p.pace, m.fmt)}</span>
+					<span className="@2xl:block hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted/60">
+						<span
+							className="block h-full rounded-full"
+							style={{
+								width: `${(Math.abs(p.pace ?? 0) / maxPace) * 100}%`,
+								background: toneOf(p.pace),
+							}}
+						/>
+					</span>
+				</span>
+				<span className="tnum @2xl:block hidden text-muted-foreground">
+					{signedPct(p.growth)}
+				</span>
+				{/* Always visible, not hover-revealed: it's the row's only action, and hover-reveal is
+				    unreachable on touch. Safe to leave on screen because it takes two taps. */}
+				<span className="relative">
+					<ArmedDelete
+						size="icon-xs"
+						title={`Delete ${formatDate(p.asOf)}`}
+						onConfirm={() => p.id != null && remove.mutate({ id: p.id })}
+					/>
+				</span>
 			</div>
-			<ul className="max-h-80 divide-y divide-border overflow-y-auto">
-				{rows.map((p) => {
-					const up = (p.growth ?? 0) >= 0;
-					return (
-						<li
-							key={p.asOf}
-							className="group grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 px-4 py-2.5 text-sm hover:bg-secondary/20"
-						>
-							<span className="flex items-center gap-2">
-								{formatDate(p.asOf)}
-								{p.source === "computed" && (
-									<span className="rounded bg-muted px-1.5 py-0.5 text-[0.6rem] text-muted-foreground">
-										auto
-									</span>
-								)}
-							</span>
-							<span className="tnum text-right">{m.fmt(p.value)}</span>
-							<span
-								className="tnum w-20 text-right"
-								style={{
-									color:
-										p.growth == null
-											? "var(--muted-foreground)"
-											: up
-												? COVERED
-												: UNCOVERED,
-								}}
-							>
-								{p.growth == null ? "—" : signedPct(p.growth)}
-							</span>
-							{/* Always visible, not hover-revealed: it's the row's only action, and hover-reveal is
-							    unreachable on touch. Safe to leave on screen because it takes two taps. */}
-							<ArmedDelete
-								size="icon-xs"
-								title={`Delete ${formatDate(p.asOf)}`}
-								onConfirm={() => p.id != null && remove.mutate({ id: p.id })}
-							/>
-						</li>
-					);
-				})}
-			</ul>
-		</div>
+			{open && p.breakdown && (
+				<div className="mr-4 mb-3 ml-[1.375rem] border-border border-l pl-4">
+					<Breakdown row={row} />
+				</div>
+			)}
+		</li>
 	);
 }
 
@@ -747,57 +870,50 @@ function ValueInput({
 const PHONE_LOG_ROWS = 6;
 
 /**
- * The log as phone list rows: date on the left, value and growth on the right, the whole row a target.
+ * The log as phone list rows: date and pace on the left, value and change on the right, the whole row a target.
  * The delete lives in the row's sheet, not on the row, so a 24px trash icon isn't sitting under the thumb on
  * every line of a scrolling list.
  */
-function PhoneLog({ rows }: { rows: NetworthPoint[] }) {
+function PhoneLog({ rows }: { rows: LogRow[] }) {
 	const m = useMoney();
 	const [all, setAll] = useState(false);
 	const [openAsOf, setOpenAsOf] = useState<string | null>(null);
 	const shown = all ? rows : rows.slice(0, PHONE_LOG_ROWS);
-	const selected = rows.find((r) => r.asOf === openAsOf) ?? null;
+	const selected = rows.find((r) => r.point.asOf === openAsOf) ?? null;
 
 	return (
 		<div className="overflow-hidden rounded-2xl border border-border">
 			<ul className="divide-y divide-border">
-				{shown.map((p) => {
-					const up = (p.growth ?? 0) >= 0;
-					return (
-						<li key={p.asOf}>
-							<button
-								type="button"
-								onClick={() => setOpenAsOf(p.asOf)}
-								className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-secondary/60"
-							>
-								<span className="flex min-w-0 flex-1 items-center gap-2">
+				{shown.map(({ point: p }) => (
+					<li key={p.asOf}>
+						<button
+							type="button"
+							onClick={() => setOpenAsOf(p.asOf)}
+							className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-secondary/60"
+						>
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="flex items-center gap-2">
 									<span className="tnum">{formatDate(p.asOf)}</span>
-									{p.source === "computed" && (
-										<span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
-											auto
-										</span>
-									)}
+									<ByHand point={p} />
 								</span>
-								<span className="flex shrink-0 flex-col items-end">
-									<span className="tnum font-medium">{m.fmt(p.value)}</span>
-									<span
-										className="tnum text-xs"
-										style={{
-											color:
-												p.growth == null
-													? "var(--muted-foreground)"
-													: up
-														? COVERED
-														: UNCOVERED,
-										}}
-									>
-										{p.growth == null ? "—" : `${signedPct(p.growth)} /yr`}
+								{p.days != null && p.pace != null && (
+									<span className="tnum truncate text-muted-foreground text-xs">
+										{daysLabel(p.days)} · {signed(p.pace, m.fmtc)}/mo
 									</span>
+								)}
+							</span>
+							<span className="flex shrink-0 flex-col items-end">
+								<span className="tnum font-medium">{m.fmt(p.value)}</span>
+								<span
+									className="tnum text-xs"
+									style={{ color: toneOf(p.change) }}
+								>
+									{signed(p.change, m.fmt)}
 								</span>
-							</button>
-						</li>
-					);
-				})}
+							</span>
+						</button>
+					</li>
+				))}
 			</ul>
 			{rows.length > PHONE_LOG_ROWS && (
 				<button
@@ -812,19 +928,19 @@ function PhoneLog({ rows }: { rows: NetworthPoint[] }) {
 				</button>
 			)}
 			<EntrySheet
-				point={selected}
+				row={selected}
 				onOpenChange={(o) => !o && setOpenAsOf(null)}
 			/>
 		</div>
 	);
 }
 
-/** One entry: what it is, a correction of its value, and the two-tap delete. */
+/** One entry: what it is and was made of, a correction of its value, and the two-tap delete. */
 function EntrySheet({
-	point,
+	row,
 	onOpenChange,
 }: {
-	point: NetworthPoint | null;
+	row: LogRow | null;
 	onOpenChange: (open: boolean) => void;
 }) {
 	const qc = useQueryClient();
@@ -833,10 +949,14 @@ function EntrySheet({
 	// Keep the last point on screen while the sheet animates shut, rather than blanking it mid-swipe. Keyed
 	// on date and value, not identity: the series is rebuilt every render, and a background refetch must not
 	// wipe a correction you're halfway through typing.
-	const [last, setLast] = useState<NetworthPoint | null>(null);
-	if (point && (point.asOf !== last?.asOf || point.value !== last.value)) {
-		setLast(point);
-		setValue(String(point.value));
+	const [last, setLast] = useState<LogRow | null>(null);
+	if (
+		row &&
+		(row.point.asOf !== last?.point.asOf ||
+			row.point.value !== last.point.value)
+	) {
+		setLast(row);
+		setValue(String(row.point.value));
 	}
 	const close = () => onOpenChange(false);
 	const remove = useMutation({
@@ -856,7 +976,8 @@ function EntrySheet({
 		},
 	});
 
-	const p = point ?? last;
+	const shown = row ?? last;
+	const p = shown?.point;
 	const v = Number(value.replace(/,/g, ""));
 	const changed =
 		p != null &&
@@ -873,11 +994,10 @@ function EntrySheet({
 			note: p.source === "manual" ? (p.note ?? undefined) : undefined,
 		});
 	};
-	const up = (p?.growth ?? 0) >= 0;
 
 	return (
 		<Sheet
-			open={point != null}
+			open={row != null}
 			onOpenChange={onOpenChange}
 			title={p ? formatDate(p.asOf) : ""}
 			description={
@@ -886,32 +1006,33 @@ function EntrySheet({
 					: "Entered by hand."
 			}
 		>
-			{p && (
+			{shown && p && (
 				<>
 					<div className="flex items-baseline justify-between gap-3">
 						<span className="tnum font-display font-medium text-4xl leading-none">
 							{m.fmt(p.value)}
 						</span>
-						<span
-							className="tnum text-sm"
-							style={{
-								color:
-									p.growth == null
-										? "var(--muted-foreground)"
-										: up
-											? COVERED
-											: UNCOVERED,
-							}}
-						>
-							{p.growth == null
-								? "first in range"
-								: `${signedPct(p.growth)} /yr`}
+						<span className="tnum text-sm" style={{ color: toneOf(p.change) }}>
+							{p.change == null ? "first entry" : signed(p.change, m.fmt)}
 						</span>
 					</div>
-					{p.days != null && p.growth != null && (
+					{p.days != null && p.pace != null && (
 						<p className="text-muted-foreground text-sm">
-							Annualised growth over the {p.days} days since the previous entry.
+							Over the {daysLabel(p.days)} since the previous entry:{" "}
+							<span className="tnum whitespace-nowrap">
+								{signed(p.pace, m.fmt)}
+							</span>{" "}
+							a month, or{" "}
+							<span className="tnum whitespace-nowrap">
+								{signedPct(p.growth)}
+							</span>{" "}
+							a year.
 						</p>
+					)}
+					{p.breakdown && (
+						<div className="@container mt-2 border-border border-t pt-4">
+							<Breakdown row={shown} />
+						</div>
 					)}
 					{p.note && p.source === "manual" && (
 						<p className="text-muted-foreground text-sm">{p.note}</p>

@@ -1,0 +1,1 @@
+ALTER TABLE `networth_logs` ADD `breakdown` text;

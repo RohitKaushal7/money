@@ -7,6 +7,7 @@ import {
 import {
 	isISODate,
 	type NetworthLog,
+	type NetworthPart,
 	networthSeries,
 	toInr,
 } from "@money/shared";
@@ -32,6 +33,7 @@ function toLog(r: LogRow): NetworthLog {
 		value: r.value,
 		source: r.source === "computed" ? "computed" : "manual",
 		note: r.note ?? undefined,
+		breakdown: r.breakdown ?? undefined,
 	};
 }
 
@@ -70,19 +72,37 @@ async function cashOnHand(
 	});
 }
 
-/** Σ current_value (normalised to INR) across live investments — matured principal still counts as wealth. */
-async function investmentValue(
+const roundPaise = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * current_value (normalised to INR) of the live investments, one part per plan group or ungrouped holding,
+ * largest first. Matured principal still counts as wealth.
+ */
+async function holdingParts(
 	appDb: AppDb,
 	controlDb: ControlDb,
-): Promise<number> {
+): Promise<NetworthPart[]> {
 	const [rows, rates] = await Promise.all([
 		appDb
-			.select({ v: investments.currentValue, currency: investments.currency })
+			.select({
+				name: investments.name,
+				group: investments.group,
+				value: investments.currentValue,
+				currency: investments.currency,
+			})
 			.from(investments)
 			.where(eq(investments.active, true)),
 		loadRates(controlDb),
 	]);
-	return rows.reduce((sum, r) => sum + toInr(r.v ?? 0, r.currency, rates), 0);
+	const byName = new Map<string, number>();
+	for (const r of rows) {
+		const name = r.group || r.name;
+		const inr = toInr(r.value ?? 0, r.currency, rates);
+		byName.set(name, (byName.get(name) ?? 0) + inr);
+	}
+	return [...byName]
+		.map(([name, value]) => ({ name, kind: "holding" as const, value }))
+		.sort((a, b) => b.value - a.value);
 }
 
 /** Net worth right now. The one computation behind both showing it and logging it, so they can't disagree. */
@@ -91,16 +111,22 @@ async function netWorthToday(context: {
 	appDb: AppDb;
 	controlDb: ControlDb;
 }) {
-	const [{ cash, cashAsOf }, invested] = await Promise.all([
+	const [{ cash, cashAsOf }, holdings] = await Promise.all([
 		cashOnHand(context.uid),
-		investmentValue(context.appDb, context.controlDb),
+		holdingParts(context.appDb, context.controlDb),
 	]);
+	const invested = holdings.reduce((sum, p) => sum + p.value, 0);
+	const breakdown: NetworthPart[] = [
+		...holdings,
+		...(cashAsOf ? [{ name: "Bank", kind: "bank" as const, value: cash }] : []),
+	].map((p) => ({ ...p, value: roundPaise(p.value) }));
 	return {
 		asOf: todayISO(),
-		value: Math.round((cash + invested) * 100) / 100,
+		value: roundPaise(cash + invested),
 		cash,
 		cashAsOf,
 		invested,
+		breakdown,
 	};
 }
 
@@ -110,13 +136,20 @@ async function upsertLog(
 	value: number,
 	source: "manual" | "computed",
 	note?: string,
+	breakdown?: NetworthPart[],
 ): Promise<void> {
 	await appDb
 		.insert(networthLogs)
-		.values({ asOf, value, source, note })
+		.values({ asOf, value, source, note, breakdown })
 		.onConflictDoUpdate({
 			target: networthLogs.asOf,
-			set: { value, source, note: note ?? null },
+			// A hand-corrected value clears the breakdown: the parts would no longer add up to it.
+			set: {
+				value,
+				source,
+				note: note ?? null,
+				breakdown: breakdown ?? null,
+			},
 		});
 }
 
@@ -127,7 +160,7 @@ export const networthRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's net-worth log: dated total-net-worth points in INR, oldest first. Takes no input. Each point has `id`, `asOf` (YYYY-MM-DD), `value` (INR), `source` (manual | computed), optional `note`, `growth` (annualised simple growth since the previous point as a fraction, 0.1 = 10%; null for the first) and `days` since the previous point. Also returns `first`, `latest`, `change` (absolute INR, first to latest) and `cagr` (compound annual growth rate as a fraction; null with fewer than 2 points).",
+					"The owner's net-worth log: dated total-net-worth points in INR, oldest first. Takes no input. Each point has `id`, `asOf` (YYYY-MM-DD), `value` (INR), `source` (manual | computed), optional `note`, `growth` (annualised simple growth since the previous point as a fraction, 0.1 = 10%; null for the first), `days` since the previous point, `change` (INR since the previous point), `pace` (that change as INR per month, for comparing uneven gaps) and, on computed points saved since breakdowns were added, `breakdown` (`{ name, kind, value }` parts in INR: holding groups, ungrouped holdings and the bank balance). Also returns `first`, `latest`, `change` (absolute INR, first to latest) and `cagr` (compound annual growth rate as a fraction; null with fewer than 2 points).",
 			},
 		})
 		.handler(async ({ context }) => {
@@ -141,7 +174,7 @@ export const networthRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's net worth right now, computed but not saved. Takes no input. Returns `{ asOf, value, cash, cashAsOf, invested }` in INR: `value` = `cash` (latest statement balance of each account, as of `cashAsOf`, the date of the newest imported statement row; null when none is imported) + `invested` (the sum of `currentValue` of all active holdings, matured ones included). This is exactly what logging today would save; compare it with the newest point of the net-worth log to see what has changed since.",
+					"The owner's net worth right now, computed but not saved. Takes no input. Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR: `value` = `cash` (latest statement balance of each account, as of `cashAsOf`, the date of the newest imported statement row; null when none is imported) + `invested` (the sum of `currentValue` of all active holdings, matured ones included). `breakdown` splits `value` into parts `{ name, kind, value }`: one per holding group or ungrouped holding, plus the bank balance. This is exactly what logging today would save; compare it with the newest point of the net-worth log to see what has changed since.",
 			},
 		})
 		.handler(({ context }) => netWorthToday(context)),
@@ -152,7 +185,7 @@ export const networthRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					"Compute today's net worth and save it to the net-worth log. Takes no input. Net worth = cash on hand (latest statement balance of each account) + the sum of `currentValue` of all active holdings, converted to INR. Writes a point dated today with source computed, replacing any existing point for today (including one the owner entered by hand). Returns `{ asOf, value, cash, cashAsOf, invested }` in INR.",
+					"Compute today's net worth and save it to the net-worth log. Takes no input. Net worth = cash on hand (latest statement balance of each account) + the sum of `currentValue` of all active holdings, converted to INR. Writes a point dated today with source computed, replacing any existing point for today (including one the owner entered by hand). Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR.",
 			},
 		})
 		.handler(async ({ context }) => {
@@ -163,6 +196,7 @@ export const networthRouter = {
 				today.value,
 				"computed",
 				"auto: cash + Σ current_value",
+				today.breakdown,
 			);
 			return today;
 		}),

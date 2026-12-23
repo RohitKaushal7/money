@@ -61,3 +61,37 @@ describe("networth.today", () => {
 		expect(points[0]).toMatchObject({ asOf: today.asOf, value: today.value });
 	});
 });
+
+describe("the breakdown saved with a log", () => {
+	test("groups holdings the way the plan does and adds up to the value", async () => {
+		await client.plan.addInvestment({
+			...bond,
+			name: "C",
+			group: "Bonds",
+			currentValue: 200,
+		});
+		await client.plan.addInvestment({
+			...bond,
+			name: "D",
+			group: "Bonds",
+			currentValue: 300,
+		});
+		await client.networth.logToday();
+		const point = (await client.networth.list()).points.at(-1);
+		expect(point?.breakdown).toEqual([
+			{ name: "A", kind: "holding", value: 1000 },
+			{ name: "B", kind: "holding", value: 500.25 },
+			{ name: "Bonds", kind: "holding", value: 500 },
+		]);
+		const sum = (point?.breakdown ?? []).reduce((t, p) => t + p.value, 0);
+		expect(sum).toBeCloseTo(point?.value ?? 0, 2);
+	});
+
+	test("correcting the value by hand drops it, since it no longer adds up", async () => {
+		const { asOf } = await client.networth.today();
+		await client.networth.add({ asOf, value: 42 });
+		const point = (await client.networth.list()).points.at(-1);
+		expect(point).toMatchObject({ value: 42, source: "manual" });
+		expect(point?.breakdown).toBeUndefined();
+	});
+});

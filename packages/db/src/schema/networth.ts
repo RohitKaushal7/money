@@ -20,5 +20,9 @@ export const networthLogs = sqliteTable("networth_logs", {
 	/** manual = hand-entered milestone; computed = auto-derived (cash + Σ current_value) */
 	source: text("source").notNull().default("manual"),
 	note: text("note"),
+	/** what `value` was made of when it was computed: [{ name, kind, value }], INR. Null on manual points. */
+	breakdown: text("breakdown", { mode: "json" }).$type<
+		{ name: string; kind: "holding" | "bank"; value: number }[]
+	>(),
 	...timestamps,
 });
