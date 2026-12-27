@@ -1,15 +1,18 @@
-import { settings, taxProfiles } from "@money/db";
+import { type AppDb, type ControlDb, settings, taxProfiles } from "@money/db";
 import {
 	breakevenDeduction,
 	compareRegimes,
+	fyLabelForDate,
 	ltcgHeadroom,
 	netCapitalGains,
 	TAX_YEARS,
 } from "@money/shared";
+import { istToday } from "@money/shared/notifications";
 import { ORPCError } from "@orpc/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure } from "../index";
+import { loadOfficial } from "../tax-files-store";
 import {
 	AFTER_TAX_KEY,
 	currentFy,
@@ -57,6 +60,17 @@ function defined<T extends Record<string, unknown>>(obj: T): Partial<T> {
 		if (v !== undefined) out[k as keyof T] = v as T[keyof T];
 	}
 	return out;
+}
+
+/** This year's income besides the salary, the same figure "still to pay" is worked out on. */
+async function workedOutIncome(
+	context: { appDb: AppDb; controlDb: ControlDb; uid: string },
+	fy: string,
+): Promise<number> {
+	const { cover } = await loadOfficial(context, fy, null);
+	if (cover) return cover.income;
+	const { forecast } = await loadForecast(context);
+	return forecast.people.find((p) => p.id === null)?.taxable ?? 0;
 }
 
 export const taxRouter = {
@@ -138,7 +152,7 @@ export const taxRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					'Compare income tax under the old and new regimes for one financial year, from the saved profile plus passive income seen in statements. Input: `fy` (label like "FY2025-26"). Returns `old` and `new` (each regime\'s result, including `totalTax` and `unusedLoss`, capital losses that found no gain to set off against), the `recommended` regime, `saving` (INR difference between the two), the `breakeven` deduction at which old would match new, `ltcgHeadroom` (equity long-term gains still within the exempt limit), `hraExemption` (INR) and `availableFys` (the years the app has tax rules for). Read-only; amounts are annual INR.',
+					'Compare income tax under the old and new regimes for one financial year, from the saved profile. Income besides the salary is the typed `otherIncome` of the profile, or, when none is typed, worked out from the holdings and the AIS for this year and from the statements for a past one. Input: "fy" (label like "FY2025-26"). Returns `old` and `new` (each regime\'s result, including `totalTax` and `unusedLoss`, capital losses that found no gain to set off against), the `recommended` regime, `saving` (INR difference between the two), the `breakeven` deduction at which old would match new, `ltcgHeadroom` (equity long-term gains still within the exempt limit), `hraExemption` (INR), `otherIncome` (`value` used, where it is `from`: typed | holdings | statements, and the `workedOut` figure, null for a past year), `salarySaved` (false = no salary for that year, so the comparison means little) and `availableFys` (the years the app has tax rules for). Read-only; amounts are annual INR.',
 			},
 		})
 		.input(z.object({ fy: fyInput }))
@@ -148,13 +162,26 @@ export const taxRouter = {
 					message: `The app has no tax rules for ${input.fy}; it has them for ${Object.keys(TAX_YEARS).join(", ")}`,
 				});
 			}
-			const [row, ledger] = await Promise.all([
+			const isNow = input.fy === fyLabelForDate(istToday());
+			const [row, ledger, workedOut] = await Promise.all([
 				loadProfile(input.fy, context.appDb),
 				ledgerIncome(input.fy, context.uid),
+				isNow ? workedOutIncome(context, input.fy) : null,
 			]);
 			const inputs = toInputs(row, ledger.rent);
-			// fall back to the ledger's taxable passive sum when the profile hasn't stored otherIncome yet
-			if (row?.otherIncome == null) inputs.otherIncome = ledger.passive;
+			// This year's is worked out like the rest of the Tax page; a past year's comes from its statements.
+			const typed = row?.otherIncome ?? null;
+			const otherIncome = {
+				value: typed ?? workedOut ?? ledger.passive,
+				from:
+					typed !== null
+						? ("typed" as const)
+						: workedOut !== null
+							? ("holdings" as const)
+							: ("statements" as const),
+				workedOut,
+			};
+			inputs.otherIncome = otherIncome.value;
 			const cmp = compareRegimes(inputs, input.fy);
 			return {
 				fy: input.fy,
@@ -165,6 +192,8 @@ export const taxRouter = {
 					input.fy,
 				),
 				hraExemption: inputs.deductions.hra,
+				otherIncome,
+				salarySaved: row?.salaryIncome != null,
 				availableFys: Object.keys(TAX_YEARS),
 			};
 		}),

@@ -308,6 +308,33 @@ export async function setFine(
 	await putSetting(appDb, FINE_KEY, { ...all, [key]: [...ids] });
 }
 
+const PAID_KEY = "tax.paid_notes";
+type StoredNote = { id: number; fy: string; amount: number; date: string };
+async function readPaid(appDb: AppDb): Promise<StoredNote[]> {
+	const v = await readSetting(appDb, PAID_KEY);
+	return Array.isArray(v) ? (v as StoredNote[]) : [];
+}
+
+/** Note tax the owner has paid for a year, for until an AIS shows it. */
+export async function addPaidNote(
+	appDb: AppDb,
+	note: Omit<StoredNote, "id">,
+): Promise<StoredNote> {
+	const notes = await readPaid(appDb);
+	const added = { id: Math.max(0, ...notes.map((n) => n.id)) + 1, ...note };
+	await putSetting(appDb, PAID_KEY, [...notes, added]);
+	return added;
+}
+
+export async function removePaidNote(appDb: AppDb, id: number): Promise<void> {
+	const notes = await readPaid(appDb);
+	await putSetting(
+		appDb,
+		PAID_KEY,
+		notes.filter((n) => n.id !== id),
+	);
+}
+
 export interface Official {
 	fy: string;
 	personId: string | null;
@@ -317,7 +344,7 @@ export interface Official {
 	/** what an AIS had that isn't counted */
 	skipped: AisFile["skipped"];
 	unread: AisFile["unread"];
-	/** the owner's, this year, with an AIS and a saved salary; else null */
+	/** the owner's, this year, once a salary is saved; without an AIS nothing counts as taken yet */
 	cover: StillToCover | null;
 	/** some of what is in this person's name is taxed as the owner's */
 	clubbed: boolean;
@@ -332,7 +359,7 @@ export async function loadOfficial(
 	personId: PersonId,
 ): Promise<Official> {
 	const { appDb } = context;
-	const [infos, rows, payers, holdings, everyone, rates, fine] =
+	const [infos, rows, payers, holdings, everyone, rates, fine, notes] =
 		await Promise.all([
 			listTaxFiles(appDb),
 			appDb.select().from(taxFiles).where(eq(taxFiles.fy, fy)),
@@ -341,6 +368,7 @@ export async function loadOfficial(
 			listPeople(appDb),
 			loadRates(context.controlDb),
 			readFine(appDb),
+			readPaid(appDb),
 		]);
 	const stored = await appDb
 		.select()
@@ -373,7 +401,7 @@ export async function loadOfficial(
 	const returned = (itr?.summary as ItrFigures | undefined) ?? null;
 
 	let cover: StillToCover | null = null;
-	if (ais && personId === null && fy === fyLabelForDate(today)) {
+	if (personId === null && fy === fyLabelForDate(today)) {
 		const my = await resolveMyTax(appDb, context.uid, fy);
 		if (my.salary !== null)
 			cover = stillToCover({
@@ -390,6 +418,9 @@ export async function loadOfficial(
 						lines: linesOf(r.id),
 						links: linksOf(r.personId),
 					})),
+				notes: notes
+					.filter((n) => n.fy === fy)
+					.map(({ id, amount, date }) => ({ id: String(id), amount, date })),
 			});
 	}
 	const person = personId === null ? null : String(personId);

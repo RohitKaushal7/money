@@ -65,8 +65,12 @@ export interface OfficialFigures {
 	compared: "current" | "just_ended" | null;
 	/** holdings that should be in the AIS and aren't */
 	missing: { id: string; name: string }[];
+	/** holdings the owner said are fine not to be in it */
+	fine: { id: string; name: string }[];
 	/** there are bank holdings whose interest is only reported after March */
 	bankLater: boolean;
+	/** an estimate of the TDS still to come this year, if payers go on as they have; null when it can't be made */
+	likely: number | null;
 }
 
 /** Kinds of holding whose payers report as they pay, and the ones that report after the year. */
@@ -240,6 +244,21 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 			(until !== null && REPORTS_QUARTERLY.includes(h.type)) ||
 			(complete && banks.includes(h)),
 	);
+	let likely: number | null = null;
+	const { reportedTo } = ais ?? {};
+	if (compared === "current" && reportedTo) {
+		likely = sum(
+			candidates.map((h) => {
+				const from = max(reportedTo, h.startDate ?? reportedTo);
+				const to = min(year.end, h.maturityDate ?? year.end);
+				const months = Math.max(0, daysUntil(to, from)) / DAYS_A_MONTH;
+				const behind = payers.filter((p) => p.holdingIds.includes(h.id));
+				const paid = sum(behind.map((p) => p.amount));
+				const share = paid > 0 ? sum(behind.map((p) => p.tds)) / paid : 0;
+				return months * monthlyReturn(h) * share;
+			}),
+		);
+	}
 	const salary = lines.filter(
 		(l) => l.source === "tds" && l.category === "salary",
 	);
@@ -259,7 +278,11 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 		paid: paidFor(input.fy, lines),
 		compared,
 		missing: expectedNow.map(({ id, name }) => ({ id, name })),
+		fine: candidates
+			.filter((h) => input.fine.includes(h.id))
+			.map(({ id, name }) => ({ id, name })),
 		bankLater: !complete && banks.length > 0,
+		likely,
 	};
 }
 
@@ -284,13 +307,39 @@ function paidFor(fy: string, lines: TaxLine[]): number {
 	);
 }
 
+/** Tax the owner says they have paid for the year, before an AIS has it. */
+export interface PaidNote {
+	id: string;
+	amount: number;
+	/** YYYY-MM-DD */
+	date: string;
+}
+
+/** Which notes an AIS has caught up with. Each payment in it stands for one note of the same amount. */
+function matchNotes(
+	fy: string,
+	notes: PaidNote[],
+	lines: TaxLine[],
+): (PaidNote & { inAis: boolean })[] {
+	const listed = lines
+		.filter((l) => l.source === "paid" && l.forFy === fy)
+		.map((l) => Math.round(l.amount));
+	return notes.map((n) => {
+		const at = listed.indexOf(Math.round(n.amount));
+		if (at >= 0) listed.splice(at, 1);
+		return { ...n, inAis: at >= 0 };
+	});
+}
+
 export interface StillToCover {
 	/** the year's income it is worked out on, the salary aside */
 	income: number;
 	tax: number;
 	taken: number;
+	/** by the AIS, plus the owner's notes it doesn't have yet */
 	paid: number;
 	left: number;
+	notes: (PaidNote & { inAis: boolean })[];
 }
 
 /**
@@ -309,6 +358,8 @@ export function stillToCover(input: {
 	people: Person[];
 	/** this year's AIS of the owner and of anyone else */
 	files: { personId: string | null; lines: TaxLine[]; links: PayerLink[] }[];
+	/** the owner's own notes of tax paid for the year */
+	notes: PaidNote[];
 }): StillToCover {
 	const { today, people, investments } = input;
 	const held = new Map(
@@ -351,8 +402,21 @@ export function stillToCover(input: {
 			}
 		}
 	}
+	const notes = matchNotes(
+		input.fy,
+		input.notes,
+		input.files.find((f) => f.personId === null)?.lines ?? [],
+	);
+	paid += sum(notes.filter((n) => !n.inAis).map((n) => n.amount));
 	const tax = addedTax(input.me, income, input.rulesFy).added;
-	return { income, tax, taken, paid, left: Math.max(0, tax - taken - paid) };
+	return {
+		income,
+		tax,
+		taken,
+		paid,
+		left: Math.max(0, tax - taken - paid),
+		notes,
+	};
 }
 
 export interface ReturnDifferences {

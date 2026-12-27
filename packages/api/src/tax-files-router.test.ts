@@ -453,13 +453,116 @@ test("without a salary there is nothing to work the rest out from", async () => 
 	expect((await official()).cover).toBeNull();
 });
 
-test("no files: nothing, and no error", async () => {
+test("no files: what the holdings add, with nothing taken yet", async () => {
+	await bond();
 	expect(await official()).toMatchObject({
 		files: { ais: null, itr: null },
 		figures: null,
-		cover: null,
+		cover: { income: 12000, taken: 0, paid: 0, notes: [] },
 		returned: null,
 		differences: null,
+	});
+});
+
+describe("tax the owner says they paid", () => {
+	const paidIn = (amount: number) =>
+		aisFile({ paid: [taxPaid([[YEAR, String(amount), APRIL]])] });
+	const today = istToday();
+
+	test("counts at once, and gives way to the AIS", async () => {
+		await bond();
+		await client.taxFiles.addPayment({ fy: FY, amount: 700, date: today });
+		const note = { amount: 700, date: today, inAis: false };
+		expect((await official()).cover).toMatchObject({
+			paid: 700,
+			notes: [note],
+		});
+		await client.taxFiles.save({ file: paidIn(700), personId: null });
+		expect((await official()).cover).toMatchObject({
+			paid: 700,
+			notes: [{ ...note, inAis: true }],
+		});
+	});
+
+	test("two equal ones are two, and either can be taken back", async () => {
+		await client.taxFiles.addPayment({ fy: FY, amount: 700, date: today });
+		await client.taxFiles.addPayment({ fy: FY, amount: 700, date: today });
+		const [first, second] = (await official()).cover?.notes ?? [];
+		expect(first?.id).not.toBe(second?.id);
+		await client.taxFiles.removePayment({ id: Number(first?.id) });
+		expect((await official()).cover?.notes).toMatchObject([{ id: second?.id }]);
+	});
+
+	test("refuses what can't be", async () => {
+		for (const bad of [
+			{ amount: 0, date: today },
+			{ amount: 5, date: `${START - 1}-05-01` },
+			{ amount: 5, date: `${START + 5}-05-01` },
+		])
+			await expect(
+				client.taxFiles.addPayment({ fy: FY, ...bad }),
+			).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+});
+
+describe("one figure for the year's other income", () => {
+	const compute = () => client.tax.compute({ fy: FY });
+
+	test("worked out from holdings and the AIS, unless one is typed", async () => {
+		await bond();
+		await client.taxFiles.save({
+			file: aisFile({ tds: [alpha("SIGM01234E", "SIGMA LIMITED")] }),
+			personId: null,
+		});
+		const worked = (await official()).cover?.income as number;
+		expect(worked).toBe(13000);
+		const auto = await compute();
+		expect(auto).toMatchObject({
+			salarySaved: true,
+			otherIncome: { value: worked, from: "holdings", workedOut: worked },
+		});
+		expect(auto.new.grossIncome).toBe(3_000_000 + worked);
+
+		await client.tax.upsert({ fy: FY, otherIncome: 50000 });
+		expect(await compute()).toMatchObject({
+			otherIncome: { value: 50000, from: "typed", workedOut: worked },
+			new: { grossIncome: 3_050_000 },
+		});
+		// what is left to pay never follows the typed one
+		expect((await official()).cover?.income).toBe(worked);
+
+		await client.tax.upsert({ fy: FY, otherIncome: null });
+		expect((await compute()).otherIncome.from).toBe("holdings");
+	});
+
+	test("without a salary it is the holdings' alone, and says none is saved", async () => {
+		await bond();
+		await db().delete(taxProfiles);
+		expect(await compute()).toMatchObject({
+			salarySaved: false,
+			otherIncome: { value: 12000, from: "holdings" },
+		});
+	});
+
+	test("a past year keeps the sum from statements", async () => {
+		await bond();
+		if (FY === "FY2025-26") return;
+		expect((await client.tax.compute({ fy: "FY2025-26" })).otherIncome).toEqual(
+			{ value: 0, from: "statements", workedOut: null },
+		);
+	});
+
+	test("the after-tax rate, coverage and forecast are what they were", async () => {
+		await bond();
+		const all = async () => [
+			await client.tax.getKpiConfig(),
+			await client.plan.ladder(),
+			await client.tax.forecast({}),
+		];
+		const before = await all();
+		await compute();
+		await client.taxFiles.addPayment({ fy: FY, amount: 5, date: istToday() });
+		expect(await all()).toEqual(before);
 	});
 });
 

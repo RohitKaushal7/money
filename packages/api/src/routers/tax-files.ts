@@ -21,9 +21,11 @@ import { z } from "zod";
 import { recordChange } from "../change-log";
 import { protectedProcedure } from "../index";
 import {
+	addPaidNote,
 	forgetTaxFiles,
 	listTaxFiles,
 	loadOfficial,
+	removePaidNote,
 	saveTaxFile,
 	setFine,
 	whose,
@@ -159,7 +161,7 @@ export const taxFilesRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"What the tax department has on one person for one year, next to the holdings. Input: `fy` (label like \"FY2026-27\"), optional `personId` (from people_list; left out or null = the owner). Returns `files`; `figures` from the AIS (null without one): `interest` reported and `tds` taken so far (the `salary` apart), `paid` (tax they paid themselves for the year), `payers` (each with `income` by category, `amount`, `tds`, `status` linked | suggested | ignored | unmatched | not_compared, `holdingIds`, `link` with the id to settle it by, `expected` = the same months at today's rates, a rough guide only, as bonds that repay principal earned more earlier), `missing` (holdings that should be in the AIS and aren't) and `bankLater` (bank interest is only reported after March, so its absence means nothing before then); `cover` (the owner, this year, once a salary is saved): `tax` on the year's `income` besides the salary, `taken`, `paid` and what is `left` to pay before more TDS is cut, share and fund gains left out; `returned` = the filed return's figures (`balance` negative = a refund); `differences` between return and AIS, `tds` by payer and `income` by kind. An AIS runs about a quarter late and payers correct it. Report differences as differences: never say income is undeclared or someone is wrong because one side lacks it. Amounts are INR.",
+					"What the tax department has on one person for one year, next to the holdings. Input: `fy` (label like \"FY2026-27\"), optional `personId` (from people_list; left out or null = the owner). Returns `files`; `figures` from the AIS (null without one): `interest` reported and `tds` taken so far (the `salary` apart), `paid` (tax they paid themselves for the year), `payers` (each with `income` by category, `amount`, `tds`, `status` linked | suggested | ignored | unmatched | not_compared, `holdingIds`, `link` with the id to settle it by, `expected` = the same months at today's rates, a rough guide only, as bonds that repay principal earned more earlier), `missing` (holdings that should be in the AIS and aren't) `fine` (holdings the owner said are fine not to be), `bankLater` (bank interest is only reported after March, so its absence means nothing before then) and `likely` (an estimate of the TDS still to come this year; always call it an estimate); `cover` (the owner, this year, once a salary is saved; without an AIS nothing is taken yet): `tax` on the year's `income` besides the salary, `taken`, `paid` (with `notes`, payments the owner noted themselves; `inAis` true = the AIS has it now) and what is `left` to pay before more TDS is cut, share and fund gains left out; `returned` = the filed return's figures (`balance` negative = a refund); `differences` between return and AIS, `tds` by payer and `income` by kind. An AIS runs about a quarter late and payers correct it. Report differences as differences: never say income is undeclared or someone is wrong because one side lacks it. Amounts are INR.",
 			},
 		})
 		.input(z.object({ fy, personId }))
@@ -244,6 +246,44 @@ export const taxFilesRouter = {
 				...input,
 				personId: input.personId ?? null,
 			});
+			return { ok: true };
+		}),
+
+	addPayment: protectedProcedure
+		.meta({
+			mcp: {
+				kind: "write",
+				description:
+					"Note tax the owner says they have paid themselves for a year (advance or self-assessment tax), so it comes off what is still to pay before an AIS shows it. Input: `fy`, `amount` (INR), `date` (YYYY-MM-DD, not in the future). It stops counting once an imported AIS has a payment of the same amount for that year. Only what the owner says they paid. Returns the note with its `id`. Logged but not undoable; use tax_files_remove_payment.",
+			},
+		})
+		.input(
+			z.object({
+				fy: fileFy,
+				amount: z.number().positive().max(1e12),
+				date: day,
+			}),
+		)
+		.handler(({ context, input }) => {
+			const starts = `${input.fy.slice(2, 6)}-04-01`;
+			if (input.date < starts || input.date > istToday())
+				throw new ORPCError("BAD_REQUEST", {
+					message: `Tax for ${input.fy} is paid from 1 April ${input.fy.slice(2, 6)}, and not in the future.`,
+				});
+			return addPaidNote(context.appDb, input);
+		}),
+
+	removePayment: protectedProcedure
+		.meta({
+			mcp: {
+				kind: "write",
+				description:
+					"Take back a note of tax paid. Input: `id` (from `cover.notes` in tax_files_official). Logged but not undoable; add it again instead.",
+			},
+		})
+		.input(z.object({ id }))
+		.handler(async ({ context, input }) => {
+			await removePaidNote(context.appDb, input.id);
 			return { ok: true };
 		}),
 

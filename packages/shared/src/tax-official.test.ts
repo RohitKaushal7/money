@@ -5,6 +5,7 @@ import type { ItrFigures, TaxLine } from "./tax-files";
 import {
 	compareReturn,
 	officialFigures,
+	type PaidNote,
 	type PayerLink,
 	stillToCover,
 } from "./tax-official";
@@ -330,6 +331,60 @@ test("tax paid counts for the year it is for", () => {
 	);
 });
 
+describe("what TDS is still likely", () => {
+	// ₹1,000 a month, of which a tenth has been deducted, and six months to go
+	const likely = (o = {}) => Math.round((figures(o).likely ?? -1) / 10);
+	test("goes on as it has, to the end of the year", () => {
+		expect(likely()).toBe(60);
+	});
+	test("stops when the holding matures", () => {
+		expect(
+			likely({ investments: [holding({ maturityDate: "2026-12-30" })] }),
+		).toBe(30);
+	});
+	test("a payer that deducts nothing, and a holding nobody has reported, add nothing", () => {
+		expect(withLines([line({ amount: 6000, tds: 0 })]).likely).toBe(0);
+		expect(
+			figures({ investments: [holding(), holding({ id: "2", name: "Zeta" })] })
+				.likely,
+		).toBe(figures().likely);
+	});
+	test("two payers behind one holding share it", () => {
+		const links = [
+			link({ holdingIds: ["1"] }),
+			link({
+				id: "8",
+				names: ["SIGMA"],
+				tans: ["SIGM01234E"],
+				holdingIds: ["1"],
+			}),
+		];
+		const r = withLines(
+			[
+				omega({ amount: 3000, tds: 300 }),
+				line({ payer: "SIGMA", payerId: "SIGM01234E", amount: 3000, tds: 300 }),
+			],
+			{ links },
+		);
+		expect(Math.round((r.likely ?? 0) / 10)).toBe(60);
+	});
+	test("unknown without a last date, and for a year that is over", () => {
+		expect(
+			figures({ ais: { lines: [], reportedTo: null, fileDate: "2026-12-27" } })
+				.likely,
+		).toBeNull();
+		expect(figures({ today: "2027-04-01" }).likely).toBeNull();
+	});
+});
+
+test("holdings marked fine are listed, to be able to take it back", () => {
+	const r = figures({
+		investments: [holding({ id: "2", name: "Zeta" })],
+		fine: ["2", "99"],
+	});
+	expect(r.fine).toEqual([{ id: "2", name: "Zeta" }]);
+});
+
 describe("stillToCover", () => {
 	// ₹30L salary: every extra rupee is taxed at 30% and 4% cess
 	const me = {
@@ -344,6 +399,7 @@ describe("stillToCover", () => {
 	const cover = (
 		lines: TaxLine[],
 		o: {
+			notes?: PaidNote[];
 			links?: PayerLink[];
 			investments?: Investment[];
 			people?: Person[];
@@ -361,6 +417,7 @@ describe("stillToCover", () => {
 				{ personId: null, lines, links: o.links ?? [] },
 				...(o.more ?? []),
 			],
+			notes: o.notes ?? [],
 		});
 	const at = (income: number) => income * 0.312;
 
@@ -481,6 +538,47 @@ describe("stillToCover", () => {
 		expect(cover([], { people, investments, more })).toMatchObject({
 			income: 12000,
 			taken: 600,
+		});
+	});
+
+	describe("tax the owner says they paid", () => {
+		const note = (id: string, amount: number): PaidNote => ({
+			id,
+			amount,
+			date: "2026-12-10",
+		});
+		const listed = (amount: number, forFy = "FY2026-27") =>
+			line({
+				source: "paid",
+				category: null,
+				payer: "",
+				payerId: null,
+				forFy,
+				amount,
+			});
+		const paid = (lines: TaxLine[], notes: PaidNote[]) => {
+			const r = cover(lines, { notes });
+			return [r.paid, r.notes.map((n) => n.inAis)];
+		};
+		test("counts at once, until the AIS has it", () => {
+			expect(paid([], [note("1", 500)])).toEqual([500, [false]]);
+			expect(paid([listed(500)], [note("1", 500)])).toEqual([500, [true]]);
+			expect(paid([listed(300)], [note("1", 500)])).toEqual([800, [false]]);
+		});
+		test("two equal payments are two, and the AIS takes them one by one", () => {
+			const two = [note("1", 500), note("2", 500)];
+			expect(paid([], two)).toEqual([1000, [false, false]]);
+			expect(paid([listed(500)], two)).toEqual([1000, [true, false]]);
+			expect(paid([listed(500), listed(500)], two)).toEqual([
+				1000,
+				[true, true],
+			]);
+		});
+		test("a payment for another year isn't this one", () => {
+			expect(paid([listed(500, "FY2025-26")], [note("1", 500)])).toEqual([
+				500,
+				[false],
+			]);
 		});
 	});
 
