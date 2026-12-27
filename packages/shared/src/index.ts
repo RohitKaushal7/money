@@ -7,6 +7,8 @@
  * - `kinds` — the split `Kind` + `CashflowType` axes (ADR-0012).
  * - `categories` — the seed category taxonomy.
  * - `types` — domain & API response types.
+ * - `credit-card` — a card as its owner describes it, bank by bank (ADR-0020).
+ * - `card-search` — which cards are noted for what is being paid.
  * - `coverage-history` — calendar rules for replaying the KPI month by month.
  * - `plan` — the plan-driven coverage KPI compute (ADR-0011 revised / ADR-0014).
  * - `networth` — the net-worth log series + per-step annualised growth (issue 003).
@@ -23,10 +25,12 @@
 
 export * from "./axio";
 export * from "./card-categories";
+export * from "./card-search";
 export * from "./cards";
 export * from "./categories";
 export * from "./category-colors";
 export * from "./coverage-history";
+export * from "./credit-card";
 export * from "./csv";
 export * from "./currency";
 export * from "./dates";
