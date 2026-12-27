@@ -82,7 +82,7 @@ export const DESTINATIONS: Destination[] = [
 		label: "Cards",
 		icon: CreditCard,
 		moreGroup: "money",
-		hint: "Which card to use where",
+		hint: "Which card to use, and which to close",
 	},
 	{
 		to: "/tax",
