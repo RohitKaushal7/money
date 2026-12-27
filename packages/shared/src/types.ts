@@ -154,6 +154,8 @@ export interface RecurringExpense {
 	source?: "manual" | "seeded";
 	/** what it is paid with, as the owner writes it: a card's name, "UPI AutoPay", "Auto-debit"… */
 	paidWith?: string;
+	/** the credit card `paidWith` names, when it names one of the owner's */
+	paidCardId?: string;
 	/** false = never remind about this expense; absent = true */
 	remind?: boolean;
 	/** a line under the name ("Max 5x plan", "2BHK"), free text */
