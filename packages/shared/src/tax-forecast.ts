@@ -1,0 +1,229 @@
+import { isCounted, type Person, type PersonRelation, taxedAs } from "./people";
+import { isLive, isMatured, monthlyReturn } from "./plan";
+import {
+	compareRegimes,
+	computeRegime,
+	type Regime,
+	type TaxInputs,
+	ZERO_CG,
+	ZERO_DEDUCTIONS,
+} from "./tax";
+import { taxYear } from "./tax-reference";
+import type { Investment, InvestmentType } from "./types";
+
+/**
+ * What the holdings cost in tax, holding by holding and person by person (ADR-0019). It is a full year at
+ * today's holdings: a figure to plan with, not the tax due for the year so far. Only income-class holdings have
+ * one; gains on growth holdings are taxed when sold.
+ */
+
+export interface ForecastHolding {
+	id: string;
+	name: string;
+	type: InvestmentType;
+	group: string | null;
+	value: number;
+	status: "live" | "matured" | "inactive";
+	maturityDate?: string;
+	countsInPlan: boolean;
+	taxFree: boolean;
+	/** in someone else's name but taxed as the owner's */
+	clubbed: boolean;
+	/** null when it has no forecast: growth, matured or inactive */
+	yearlyIncome: number | null;
+	tax: number | null;
+}
+
+export interface Room {
+	limit: number;
+	left: number;
+}
+
+export interface ForecastPerson {
+	/** null = the app's owner */
+	id: string | null;
+	name: string | null;
+	relation?: PersonRelation;
+	panMasked?: string;
+	birthYear?: number;
+	/** yearly income and tax that fall on this person, whoever's name the holding is in */
+	taxable: number;
+	taxFree: number;
+	tax: number;
+	/** tax ÷ taxable; 0 when there is nothing to tax */
+	rate: number;
+	/** how much more they could earn; null for the owner, whose salary uses it up */
+	room: {
+		/** up to here Form 121 stops TDS */
+		noTds: Room;
+		/** up to here no tax is due, though TDS may be cut and come back through a return */
+		noTax: Room;
+		/** income above this means filing a return, even with no tax due */
+		returnAbove: number;
+	} | null;
+	/** every holding in this person's name */
+	holdings: ForecastHolding[];
+}
+
+export interface TaxForecast {
+	people: ForecastPerson[];
+	totalTax: number;
+}
+
+/** The age from which Form 121 needs only that no tax is due. */
+const SENIOR_AGE = 60;
+
+export function taxForecast(input: {
+	/** everyone's, in INR, with pre-tax rates */
+	investments: Investment[];
+	people: Person[];
+	/** the owner's own position; its `otherIncome` is replaced by the holdings' income */
+	me: { inputs: TaxInputs; regime: Regime | null };
+	/** the year whose tax rules apply */
+	rulesFy: string;
+	/** the calendar year the current FY starts in, for ages */
+	fyStartYear: number;
+	/** YYYY-MM-DD */
+	today: string;
+	/** "what if this were in someone else's name": `ownerId` null = the owner's */
+	moves?: { holdingId: string; ownerId: string | null }[];
+}): TaxForecast {
+	const { people, rulesFy, today } = input;
+	const moved = new Map(input.moves?.map((m) => [m.holdingId, m.ownerId]));
+	const holdings = input.investments.map((inv) => {
+		const to = moved.get(inv.id);
+		return to === undefined ? inv : { ...inv, ownerId: to ?? undefined };
+	});
+
+	const rows = holdings.map((inv) => ({
+		inv,
+		payer: taxedAs(inv, people),
+		income:
+			inv.incomeClass === "income" && isLive(inv, today)
+				? monthlyReturn(inv) * 12
+				: null,
+	}));
+	const incomeOf = (payer: string | null, taxFree: boolean) =>
+		rows.reduce(
+			(sum, r) =>
+				r.payer === payer && !!r.inv.taxFree === taxFree
+					? sum + (r.income ?? 0)
+					: sum,
+			0,
+		);
+
+	const taxOf = (payer: string | null, taxable: number): number => {
+		if (payer !== null) {
+			return computeRegime(
+				{
+					salary: 0,
+					otherIncome: taxable,
+					capitalGains: ZERO_CG,
+					deductions: ZERO_DEDUCTIONS,
+				},
+				"new",
+				rulesFy,
+			).totalTax;
+		}
+		// What the holdings add on top of the salary and gains, under one regime.
+		const earning = { ...input.me.inputs, otherIncome: taxable };
+		const regime =
+			input.me.regime ?? compareRegimes(earning, rulesFy).recommended;
+		return (
+			computeRegime(earning, regime, rulesFy).totalTax -
+			computeRegime({ ...earning, otherIncome: 0 }, regime, rulesFy).totalTax
+		);
+	};
+
+	const known = new Set(people.map((p) => p.id));
+	const lost = [
+		...new Set(
+			holdings.flatMap((h) =>
+				h.ownerId != null && !known.has(h.ownerId) ? [h.ownerId] : [],
+			),
+		),
+	];
+	const everyone: (Partial<Person> & {
+		id: string | null;
+		name: string | null;
+	})[] = [
+		{ id: null, name: null },
+		...people,
+		...lost.map((id) => ({ id, name: "Unknown person" })),
+	];
+
+	const totals = new Map(
+		everyone.map((p) => {
+			const taxable = incomeOf(p.id, false);
+			return [p.id, { taxable, tax: taxOf(p.id, taxable) }];
+		}),
+	);
+
+	const { slabs, rebateUpTo } = taxYear(rulesFy).newRegime;
+	const nilSlab = slabs[0]?.upTo ?? 0;
+	const roomFor = (birthYear: number | undefined, taxable: number) => {
+		const senior =
+			birthYear != null && birthYear + SENIOR_AGE <= input.fyStartYear;
+		const room = (limit: number): Room => ({
+			limit,
+			left: Math.max(0, limit - taxable),
+		});
+		return {
+			noTds: room(senior ? rebateUpTo : nilSlab),
+			noTax: room(rebateUpTo),
+			returnAbove: nilSlab,
+		};
+	};
+
+	const toRow = ({ inv, payer, income }: (typeof rows)[number]) => {
+		const theirs = totals.get(payer);
+		let tax: number | null = null;
+		if (income !== null) {
+			tax =
+				inv.taxFree || !theirs?.taxable
+					? 0
+					: (theirs.tax * income) / theirs.taxable;
+		}
+		const status: ForecastHolding["status"] =
+			inv.active === false
+				? "inactive"
+				: isMatured(inv, today)
+					? "matured"
+					: "live";
+		return {
+			id: inv.id,
+			name: inv.name,
+			type: inv.type,
+			group: inv.group ?? null,
+			value: inv.currentValue ?? inv.principal ?? 0,
+			status,
+			maturityDate: inv.maturityDate,
+			countsInPlan: isCounted(inv),
+			taxFree: !!inv.taxFree,
+			clubbed: inv.ownerId != null && payer === null,
+			yearlyIncome: income,
+			tax,
+		};
+	};
+
+	const result = everyone.map((p): ForecastPerson => {
+		const { taxable, tax } = totals.get(p.id) ?? { taxable: 0, tax: 0 };
+		return {
+			id: p.id,
+			name: p.name,
+			relation: p.relation,
+			panMasked: p.panMasked,
+			birthYear: p.birthYear,
+			taxable,
+			taxFree: incomeOf(p.id, true),
+			tax,
+			rate: taxable > 0 ? tax / taxable : 0,
+			room: p.id === null ? null : roomFor(p.birthYear, taxable),
+			holdings: rows.filter((r) => (r.inv.ownerId ?? null) === p.id).map(toRow),
+		};
+	});
+	return {
+		people: result,
+		totalTax: result.reduce((sum, p) => sum + p.tax, 0),
+	};
+}

@@ -17,6 +17,7 @@
  * - `people` — whose name a holding is in, for tax (ADR-0019).
  * - `spending` — category spend trends vs plan budget (issue 009).
  * - `spending-insights` — the window summarised: typical month, rolling level, partial-month, YoY.
+ * - `tax-forecast` — what each holding costs in tax a year, person by person (ADR-0019).
  * - `statements` — the generic CSV importer mapping contract (spec 2026-07-21).
  */
 
@@ -45,5 +46,6 @@ export * from "./spending";
 export * from "./spending-insights";
 export * from "./statements";
 export * from "./tax";
+export * from "./tax-forecast";
 export * from "./tax-reference";
 export * from "./types";
