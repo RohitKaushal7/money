@@ -26,6 +26,7 @@ import { setupRouter } from "./setup";
 import { spendingRouter } from "./spending";
 import { splitsRouter } from "./splits";
 import { taxRouter } from "./tax";
+import { taxFilesRouter } from "./tax-files";
 import { tokensRouter } from "./tokens";
 
 export const appRouter = {
@@ -56,6 +57,7 @@ export const appRouter = {
 	axio: axioRouter,
 	splits: splitsRouter,
 	tax: taxRouter,
+	taxFiles: taxFilesRouter,
 	import: importRouter,
 	ingest: ingestRouter,
 	formats: formatsRouter,

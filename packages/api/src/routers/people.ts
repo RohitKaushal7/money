@@ -1,4 +1,4 @@
-import { type AppDb, investments, people } from "@money/db";
+import { type AppDb, investments, people, taxFiles } from "@money/db";
 import {
 	maskPan,
 	normalizePan,
@@ -162,7 +162,7 @@ export const peopleRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					"Remove one person. Input: `id` (whole number). Refused while any holding is in their name: move or delete those first. Logged but not undoable.",
+					"Remove one person. Input: `id` (whole number). Refused while any holding is in their name or any tax file is theirs: move or delete those first. Logged but not undoable.",
 			},
 		})
 		.input(idInput)
@@ -177,6 +177,14 @@ export const peopleRouter = {
 					message: `${n} holding${n === 1 ? " is" : "s are"} in their name. Move or delete ${n === 1 ? "it" : "them"} first.`,
 				});
 			}
+			const [files] = await context.appDb
+				.select({ n: count() })
+				.from(taxFiles)
+				.where(eq(taxFiles.personId, input.id));
+			if (files && files.n > 0)
+				throw new ORPCError("CONFLICT", {
+					message: `${files.n} tax file${files.n === 1 ? " is" : "s are"} theirs. Delete ${files.n === 1 ? "it" : "them"} on the Tax page first.`,
+				});
 			await context.appDb.delete(people).where(eq(people.id, input.id));
 			return { ok: true };
 		}),

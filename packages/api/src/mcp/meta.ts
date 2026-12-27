@@ -71,6 +71,9 @@ export const MCP_EXCLUDED_PROCEDURES = [
 	"notifications.devices",
 	"notifications.test",
 	"notifications.resubscribe",
+	"taxFiles.whose",
+	"taxFiles.save",
+	"taxFiles.notMine",
 	"healthCheck",
 	"privateData",
 ] as const;
