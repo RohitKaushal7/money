@@ -16,6 +16,8 @@
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { controlDbPath, userAppDbPath, userRawDir } from "@money/analytics";
 import {
+	banks,
+	cards,
 	coverageSnapshots,
 	createAppDb,
 	createControlDb,
@@ -26,6 +28,7 @@ import {
 	taxProfiles,
 } from "@money/db";
 import { env } from "@money/env/server";
+import { eq, inArray, sql } from "drizzle-orm";
 
 const userIdx = process.argv.indexOf("--user");
 const USER = userIdx >= 0 ? process.argv[userIdx + 1] : undefined;
@@ -425,7 +428,101 @@ const RECURRING = [
 		cadence: "monthly",
 		currency: "INR",
 	},
+	{
+		name: "Voyager card fee",
+		category: "fees_charges",
+		amount: 1180,
+		cadence: "yearly",
+		currency: "INR",
+		startDate: "2024-02-11",
+	},
 ] as const;
+
+// ── credit cards ────────────────────────────────────────────────────────────────────────────────────
+// Made-up cards at made-up banks: one with a fee in Plan, one that costs money unused, one closed.
+const BANKS = [
+	{ id: 1, name: "Harbour Bank", creditLimit: 400000 },
+	{ id: 2, name: "Peepal Bank", creditLimit: 150000 },
+];
+const CARDS: (typeof cards.$inferInsert)[] = [
+	{
+		id: 1,
+		name: "Everyday",
+		bankId: 1,
+		last4: "4021",
+		why: "Free for life, and cashback lands on the bill by itself.",
+		verdict: "keep",
+		usage: "regular",
+		uses: [
+			{
+				words: ["groceries", "blinkit"],
+				kind: "good",
+				gets: "5% back",
+				condition: "up to ₹500 a month",
+				starred: true,
+			},
+			{ words: ["everything else"], kind: "good", gets: "1% back" },
+			{ words: ["rent", "wallet"], kind: "bad" },
+		],
+		billDay: 12,
+		dueDay: 1,
+		opened: "2021-06",
+		annualFee: 0,
+	},
+	{
+		id: 2,
+		name: "Voyager",
+		bankId: 1,
+		last4: "7718",
+		why: "No markup abroad, and two lounge visits a quarter.",
+		verdict: "unsure",
+		uses: [
+			{
+				words: ["forex", "flights", "hotels"],
+				kind: "good",
+				gets: "no markup, 2% in miles",
+				starred: true,
+			},
+			{ words: ["insurance", "fuel"], kind: "bad" },
+		],
+		billDay: 18,
+		dueDay: 5,
+		opened: "2024-02",
+		feeWaiver: "you spend ₹3L a year",
+		notes:
+			"Lounge\n- 2 domestic visits a quarter, after spending ₹50,000 in the last one\n\nMiles\n- 1 mile is worth about ₹0.50 on flights, much less as vouchers",
+	},
+	{
+		id: 3,
+		name: "Bolt Fuel",
+		bankId: 2,
+		last4: "3350",
+		uses: [
+			{ words: ["fuel"], kind: "good", gets: "4% back", starred: true },
+			{ words: ["insurance", "amazon pay"], kind: "bad" },
+		],
+		billDay: 25,
+		dueDay: 14,
+		opened: "2025-09",
+		annualFee: 590,
+	},
+	{
+		id: 4,
+		name: "Secured Starter",
+		bankId: 2,
+		ownLimit: 45000,
+		usage: "unused",
+		opened: "2020",
+		annualFee: 0,
+	},
+	{
+		id: 5,
+		name: "Old Rewards",
+		opened: "2019",
+		annualFee: 0,
+		closedOn: "2026-04-30",
+	},
+];
 
 // net worth log: 15 monthly points climbing ~₹21.8L → ~₹34.5L, with a little noise.
 const NETWORTH: Array<{ asOf: string; value: number; source: string }> = [];
@@ -451,6 +548,20 @@ await db.delete(taxProfiles);
 
 await db.insert(investments).values(INVESTMENTS.map((v) => ({ ...v })));
 await db.insert(recurringExpenses).values(RECURRING.map((v) => ({ ...v })));
+await db.delete(cards);
+await db.delete(banks);
+await db.insert(banks).values(BANKS);
+await db.insert(cards).values(CARDS);
+await db
+	.update(cards)
+	.set({
+		feeExpenseId: sql`(select id from recurring_expenses where name = 'Voyager card fee')`,
+	})
+	.where(eq(cards.id, 2));
+await db
+	.update(recurringExpenses)
+	.set({ paidCardId: 1 })
+	.where(inArray(recurringExpenses.name, ["Groceries", "OTT subscriptions"]));
 await db.insert(networthLogs).values(NETWORTH);
 await db.insert(taxProfiles).values({
 	fy: "FY2026-27",
@@ -472,7 +583,7 @@ await db.insert(taxProfiles).values({
 });
 
 console.log(
-	`[seed-dummy] seeded app.db: ${INVESTMENTS.length} investments, ${RECURRING.length} recurring, ${NETWORTH.length} net-worth points, 1 tax profile`,
+	`[seed-dummy] seeded app.db: ${INVESTMENTS.length} investments, ${RECURRING.length} recurring, ${CARDS.length} cards, ${NETWORTH.length} net-worth points, 1 tax profile`,
 );
 
 // ── coverage history backfill (the home dashboard hero trend) ─────────────────────────────────────

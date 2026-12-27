@@ -1,7 +1,7 @@
 # money
 
 A **self-hosted personal money-management app** — track your ledger, investments, net worth, spending,
-India income tax, and credit-card rewards in one place. INR; Indian financial year (1 Apr – 31 Mar).
+India income tax, and credit cards in one place. INR; Indian financial year (1 Apr – 31 Mar).
 
 **North-star KPI:** what fraction of your monthly expenses is covered by **passive income**, and is that
 ratio **trending up**. Everything else is instrumentation for that one number.
@@ -19,7 +19,8 @@ isolated in its own set of database files.
 - **Transactions & Import** — a generic field-mapping CSV importer (onboard any bank's statement), inline
   categorisation with editable rules, and split editing.
 - **Tax (India)** — old-vs-new regime comparison, deduction planning, and capital-gains buckets.
-- **Cards** — a credit-card reward-rate knowledge base and a "best card for this spend" picker.
+- **Cards** — which card to pay with, in your own words, and which ones to keep: bills, due dates, fees and
+  limits bank by bank, with the last day to ask for a card to be closed before its fee.
 - **Multi-currency**, plus a **superadmin dashboard** for inviting and managing users.
 
 ## Self-hosting

@@ -425,7 +425,7 @@ function NotesGroup({
 		<section className="flex flex-col gap-1.5">
 			<h3 className="px-3 text-muted-foreground text-xs">{title}</h3>
 			<div className="flex flex-col items-start gap-1 rounded-2xl bg-secondary/60 px-3.5 py-3">
-				<p className="line-clamp-6 whitespace-pre-line break-words text-sm">
+				<p className="line-clamp-6 w-full whitespace-pre-line text-sm [overflow-wrap:anywhere]">
 					{value}
 				</p>
 				<Button
