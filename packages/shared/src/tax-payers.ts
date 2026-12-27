@@ -148,6 +148,18 @@ function telling(name: string): string[] {
 		.filter((w) => w.length >= MIN_WORD && !GENERIC.has(w));
 }
 
+/** A name's opening words run together, one more each time: "MONEY", "MONEYFOXX", "MONEYFOXXFINANCE". */
+function together(name: string): string[] {
+	let run = "";
+	return payerName(name)
+		.split(" ")
+		.map((w) => {
+			run += w;
+			return run;
+		})
+		.slice(1);
+}
+
 /**
  * The holdings a payer may be, for the owner to confirm: ones sharing a word that says something, whether it is
  * written joined or apart ("MONEY FOXX" and "MoneyFoxx").
@@ -156,14 +168,14 @@ export function suggestHoldings(
 	payer: string,
 	holdings: { id: string; name: string }[],
 ): string[] {
-	const joined = (name: string) => payerName(name).replace(/ /g, "");
 	const words = telling(payer);
+	const run = together(payer);
 	return holdings
 		.filter((h) => {
 			const theirs = telling(h.name);
 			return (
-				words.some((w) => theirs.includes(w) || joined(h.name) === w) ||
-				theirs.some((w) => joined(payer).startsWith(w))
+				words.some((w) => theirs.includes(w) || together(h.name).includes(w)) ||
+				theirs.some((w) => run.includes(w))
 			);
 		})
 		.map((h) => h.id);

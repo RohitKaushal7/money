@@ -192,6 +192,11 @@ describe("suggestHoldings", () => {
 		expect(ids("ALPHA FINSERV LIMITED")).toEqual(["3", "4"]);
 		expect(ids("CREDIT VYSE CAPITAL PRIVATE LIMITED")).toEqual(["5"]);
 	});
+	test("part of a joined word is not that word", () => {
+		const card = [{ id: "8", name: "Rose Bank FD (Easy Money Card)" }];
+		expect(suggestHoldings("MONEYFOXX FINANCE LIMITED", card)).toEqual([]);
+		expect(suggestHoldings("EASY MONEY LIMITED", card)).toEqual(["8"]);
+	});
 	test("generic and very short words match nothing", () => {
 		expect(ids("OMEGA CREDIT CAPITAL FINANCE BANK POOL TRUST")).toEqual([]);
 		expect(ids("GEM BANK LIMITED")).toEqual([]);
