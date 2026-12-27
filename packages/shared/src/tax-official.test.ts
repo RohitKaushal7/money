@@ -5,6 +5,7 @@ import type { ItrFigures, TaxLine } from "./tax-files";
 import {
 	aboutRupees,
 	aisReach,
+	clubbedIncome,
 	compareReturn,
 	leftOnFiling,
 	officialFigures,
@@ -761,6 +762,13 @@ describe("leftOnFiling", () => {
 		expect(r.tax).toBe(taxOn(0, "new", { capitalGains }));
 	});
 
+	test("income in another name but taxed as theirs adds, and so does the tax taken on it", () => {
+		const alone = file([pay(400_000)]);
+		const r = file([pay(400_000)], { clubbed: { income: 12_000, tds: 1200 } });
+		expect(r).toMatchObject({ otherIncome: 12_000, taken: 401_200 });
+		expect(r.left).toBeCloseTo(alone.left + taxOn(12_000) - taxOn(0) - 1200, 2);
+	});
+
 	test("without the salary in the AIS there is no figure: the tax taken on it is missing too", () => {
 		expect(leftOnFiling({ ...base, lines: [omega()] })).toBeNull();
 		expect(
@@ -770,6 +778,82 @@ describe("leftOnFiling", () => {
 				links: [link({ names: ["EMPLOYER"], tans: [], ignored: "not_mine" })],
 			}),
 		).toBeNull();
+	});
+});
+
+describe("clubbedIncome", () => {
+	const people: Person[] = [
+		{ id: "5", name: "Asha", relation: "spouse" },
+		{ id: "6", name: "Meera", relation: "parent" },
+	];
+	const theirs = holding({ ownerId: "5", countsInPlan: true });
+	const lines = [line({ amount: 6000, tds: 600, date: "2026-03-31" })];
+	const of = (o: {
+		investments?: Investment[];
+		lines?: TaxLine[] | null;
+		links?: PayerLink[];
+		fileDate?: string;
+		today?: string;
+	}) =>
+		clubbedIncome({
+			fy: "FY2025-26",
+			today: o.today ?? "2026-07-10",
+			investments: o.investments ?? [theirs],
+			people,
+			files:
+				o.lines === null
+					? []
+					: [
+							{
+								personId: "5",
+								lines: o.lines ?? lines,
+								links: o.links ?? [],
+								reportedTo: "2025-12-31",
+								fileDate: o.fileDate ?? "2026-07-02",
+							},
+						],
+		});
+
+	test("what the holding's payers reported in the other person's file", () => {
+		expect(of({ lines: [...lines, omega()] })).toEqual({
+			income: 6000,
+			tds: 600,
+			leavesOut: [],
+		});
+	});
+	test("someone's own money isn't the owner's", () => {
+		for (const h of [
+			holding({ ownerId: "5", countsInPlan: false }),
+			holding({ ownerId: "6" }),
+			holding({ ownerId: "5", countsInPlan: true, taxFree: true }),
+			holding({ ownerId: "5", countsInPlan: true, startDate: "2026-04-02" }),
+			holding({ ownerId: "5", countsInPlan: true, maturityDate: "2025-03-01" }),
+		])
+			expect(of({ investments: [h], lines: null })).toEqual({
+				income: 0,
+				tds: 0,
+				leavesOut: [],
+			});
+	});
+	test("says whose is missing: no file, not in it, a file that stops early, or too long ago to compare", () => {
+		expect(of({ lines: null }).leavesOut).toEqual(["Asha"]);
+		expect(of({ lines: [omega()] })).toEqual({
+			income: 0,
+			tds: 0,
+			leavesOut: ["Asha"],
+		});
+		expect(of({ fileDate: "2026-05-01" })).toEqual({
+			income: 6000,
+			tds: 600,
+			leavesOut: ["Asha"],
+		});
+		expect(of({ today: "2027-02-01" }).leavesOut).toEqual(["Asha"]);
+	});
+	test("set aside as not theirs, it adds nothing", () => {
+		const links = [
+			link({ names: ["ALPHA FINANCE"], tans: [], ignored: "not_mine" }),
+		];
+		expect(of({ links }).income).toBe(0);
 	});
 });
 

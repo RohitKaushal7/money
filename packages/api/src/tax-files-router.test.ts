@@ -39,6 +39,7 @@ const { provisionUserApp } = await import("@money/db/migrate");
 const { istToday } = await import("@money/shared/notifications");
 const { appRouter } = await import("./routers/index");
 const { appDbFor, controlDb } = await import("./db");
+const { loadOfficial } = await import("./tax-files-store");
 const { migrateLiveControlDb } = await import("./testing/control-db");
 
 const clientFor = (uid: string) =>
@@ -569,6 +570,68 @@ describe("what is left to pay on filing", () => {
 		expect((await filing(last()))?.regime).toBe("old");
 	});
 
+	test("made before July with the salary only part way, there is no figure", async () => {
+		const early = last({ fileDate: "2026-05-02" });
+		const [pay] = early.lines;
+		if (!pay) throw new Error("no line");
+		const partly = {
+			...early,
+			lines: [
+				{ ...pay, date: "2025-12-31" },
+				{ ...pay, category: "interest" as const, amount: 100, tds: 10 },
+			],
+		};
+		expect(await filing(partly)).toBeNull();
+		expect((await client.taxFiles.official({ fy: LAST })).filingGap).toBe(
+			"salary_stops_early",
+		);
+		// by July everyone has reported: they left, or weren't paid
+		expect(await filing({ ...partly, fileDate: "2026-07-01" })).not.toBeNull();
+	});
+
+	test("what a spouse holds for them counts, or is said to be left out", async () => {
+		const asha = Number(
+			(await client.people.add({ name: "Asha", relation: "spouse" })).id,
+		);
+		const before = await filing(last());
+		await bond({ ownerId: asha, countsInPlan: true });
+		expect((await client.taxFiles.official({ fy: LAST })).filing).toMatchObject(
+			{ otherIncome: 0, leavesOut: ["Asha"] },
+		);
+		await client.taxFiles.save({
+			file: {
+				...last(),
+				pan: MUM,
+				lines: aisFile({
+					year: "2025-26",
+					label: "Financial Year",
+					tds: [
+						tds("ITO", "TDS-193", "ALPHA FINANCE LIMITED", "ABCD01234E", [
+							["31/03/2026", "12,000", "1,200"],
+						]),
+					],
+				}).lines,
+			},
+			personId: asha,
+		});
+		// holdings are only compared until the December after
+		const at = async (today: string) =>
+			(
+				await loadOfficial(
+					{ appDb: db(), controlDb: controlDb(), uid: "tax-u" },
+					LAST,
+					null,
+					today,
+				)
+			).filing;
+		expect(await at("2026-07-10")).toMatchObject({
+			otherIncome: 12_000,
+			taken: (before?.taken ?? 0) + 1200,
+			leavesOut: [],
+		});
+		expect((await at("2027-01-10"))?.leavesOut).toEqual(["Asha"]);
+	});
+
 	test("made before July, it says the banks may be missing", async () => {
 		expect(await filing(last({ fileDate: "2026-05-02" }))).toMatchObject({
 			banksIn: false,
@@ -577,11 +640,17 @@ describe("what is left to pay on filing", () => {
 
 	test("none for an AIS that stops early or has no salary, once filed, this year, or for someone else", async () => {
 		const early = { fileDate: "2026-05-02", reportedTo: "2025-12-31" };
+		const gap = async () =>
+			(await client.taxFiles.official({ fy: LAST })).filingGap;
 		expect(await filing(last(early))).toBeNull();
+		expect(await gap()).toBe("stops_early");
 		expect(await filing({ ...last(), lines: [] })).toBeNull();
+		expect(await gap()).toBe("no_salary");
 		expect(await filing(last())).not.toBeNull();
+		expect(await gap()).toBeNull();
 		await client.taxFiles.save({ file: itrFile() });
 		expect(await filing(last())).toBeNull();
+		expect(await gap()).toBeNull();
 		await client.taxFiles.save({
 			file: aisFile({ tds: [alpha()] }),
 			personId: null,

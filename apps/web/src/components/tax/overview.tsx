@@ -1,6 +1,5 @@
 import {
 	aboutRupees,
-	aisReach,
 	type ForecastPerson,
 	formatDate,
 	TAX_YEARS,
@@ -819,10 +818,23 @@ function Filing({
 				{fmt(Math.round(filing.salary + filing.otherIncome))} of income,{" "}
 				{filing.regime} regime. Leaves out interest for paying late, and share
 				and fund gains unless you typed them in Old vs new.
+				{filing.leavesOut.length > 0 &&
+					` May also leave out what's in ${filing.leavesOut.join(" and ")}'s name and taxed as yours: their AIS for ${fy} has it.`}
 			</p>
 		</section>
 	);
 }
+
+const FILING_GAP: Record<NonNullable<Official["filingGap"]>, string> = {
+	no_rules:
+		"The app has no tax rules for this year yet, so what's left to pay can't be worked out.",
+	stops_early:
+		"This AIS stops before 31 March. Import a newer one to see what's left to pay when you file.",
+	salary_stops_early:
+		"Your employer hadn't reported the whole year when this AIS was made. Import a newer one in July to see what's left to pay when you file.",
+	no_salary:
+		"This AIS has no salary in it, so what's left to pay can't be worked out.",
+};
 
 /** A year that is over: what was filed, or what the AIS has until it is. */
 export function PastOverview({
@@ -853,7 +865,6 @@ export function PastOverview({
 			</p>
 		);
 	const { returned: r, figures, differences: d, filing } = o;
-	const { ais } = o.files;
 	if (!r && !figures)
 		return (
 			<div className="flex flex-col items-start gap-4 rounded-2xl border border-border border-dashed px-5 py-6">
@@ -915,13 +926,11 @@ export function PastOverview({
 						label="Tax deducted, salary aside"
 						value={fmt(figures?.tds ?? 0)}
 					/>
-					<p className="col-span-2 text-pretty text-muted-foreground text-sm">
-						{!(fy in TAX_YEARS)
-							? `The app has no tax rules for ${fy} yet, so what's left to pay can't be worked out.`
-							: ais && aisReach(fy, ais) === "part"
-								? "This AIS stops before 31 March. Import a newer one to see what's left to pay when you file."
-								: "This AIS has no salary in it, so what's left to pay can't be worked out."}
-					</p>
+					{o.filingGap && (
+						<p className="col-span-2 text-pretty text-muted-foreground text-sm">
+							{FILING_GAP[o.filingGap]}
+						</p>
+					)}
 				</section>
 			)}
 			<div className="grid gap-3 md:grid-cols-2">

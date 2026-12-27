@@ -497,12 +497,22 @@ describe("tax dates", () => {
 			expect(open(day)).toEqual([null, false, false, null]);
 	});
 
-	const advance = { fy: "FY2026-27", left: 48310, aisTo: "2026-12-31" };
+	const advance = {
+		fy: "FY2026-27",
+		left: 48310,
+		aisTo: "2026-12-31",
+		aisMade: "2027-02-20",
+	};
 	const gains = { fy: "FY2026-27", exempt: 125000 };
 	const form121 = [
 		{ personId: "3", name: "Asha", holdings: ["Alpha FD", "Beta FD"] },
 	];
-	const filing = { fy: "FY2026-27", left: 27460, aisReady: true };
+	const filing = {
+		fy: "FY2026-27",
+		left: 27460,
+		aisReady: true,
+		leavesOut: [] as string[],
+	};
 	const all: ReminderTax = { advance, gains, form121, filing };
 
 	test("advance tax, and again as the last call", () => {
@@ -542,6 +552,28 @@ describe("tax dates", () => {
 		expect(detail("2026-12-31")).toBeUndefined();
 		expect(detail(null)).toBe(
 			"Import your AIS to see what's already deducted.",
+		);
+	});
+
+	test("an AIS with the quarter in it isn't asked for again, whichever day it was last paid", () => {
+		const detail = (aisTo: string, aisMade: string | null) =>
+			run("2027-03-01", {
+				tax: { advance: { ...advance, aisTo, aisMade } },
+			})[0]?.detail;
+		expect(detail("2026-12-28", "2027-02-15")).toBeUndefined();
+		// too early for everyone to have reported, or made late and still without the quarter
+		expect(detail("2026-12-28", "2027-02-14")).toContain("stops at 28 Dec");
+		expect(detail("2026-09-30", "2027-03-01")).toContain("stops at 30 Sep");
+		expect(detail("2026-12-28", null)).toContain("stops at 28 Dec");
+	});
+
+	test("filing says whose income it may leave out", () => {
+		const detail = (leavesOut: string[]) =>
+			run("2027-07-01", { tax: { filing: { ...filing, leavesOut } } })[0]
+				?.detail;
+		expect(detail(["Asha"])).toBe("May leave out what's in Asha's name.");
+		expect(detail(["Asha", "Ravi"])).toBe(
+			"May leave out what's in Asha's and Ravi's names.",
 		);
 	});
 

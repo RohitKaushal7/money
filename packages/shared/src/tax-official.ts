@@ -444,6 +444,75 @@ export function stillToCover(input: {
 	};
 }
 
+/**
+ * What an ended year's holdings in other names brought in where the law taxes it as the owner's: it is reported in
+ * that person's file, not the owner's. `leavesOut` names whoever's may be missing or short, so a figure without it
+ * never passes for the whole.
+ */
+export function clubbedIncome(input: {
+	fy: string;
+	today: string;
+	/** everyone's, in INR */
+	investments: Investment[];
+	people: Person[];
+	/** the year's AIS of anyone but the owner */
+	files: {
+		personId: string;
+		lines: TaxLine[];
+		links: PayerLink[];
+		reportedTo: string | null;
+		fileDate: string | null;
+	}[];
+}): { income: number; tds: number; leavesOut: string[] } {
+	const { fy, people, investments } = input;
+	const { start, end } = yearOf(fy);
+	const out = { income: 0, tds: 0, leavesOut: [] as string[] };
+	for (const person of people) {
+		const clubbed = investments.filter(
+			(h) =>
+				h.ownerId === person.id &&
+				taxedAs(h, people) === null &&
+				h.incomeClass === "income" &&
+				!h.taxFree &&
+				h.active !== false &&
+				(h.startDate ?? start) <= end &&
+				(h.maturityDate ?? end) >= start,
+		);
+		if (clubbed.length === 0) continue;
+		const file = input.files.find((f) => f.personId === person.id);
+		const found = new Set<string>();
+		if (file) {
+			const { payers } = officialFigures({
+				fy,
+				personId: person.id,
+				today: input.today,
+				ais: file,
+				hasReturn: false,
+				links: file.links,
+				investments,
+				fine: [],
+			});
+			for (const p of payers) {
+				const theirs = clubbed.filter((h) => p.holdingIds.includes(h.id));
+				if (theirs.length === 0) continue;
+				for (const h of theirs) found.add(h.id);
+				for (const i of p.income) {
+					if (!theirs.some((h) => pays(h, i.category))) continue;
+					out.income += i.amount;
+					out.tds += i.tds;
+				}
+			}
+		}
+		if (
+			!file ||
+			aisReach(fy, file) !== "whole" ||
+			clubbed.some((h) => !found.has(h.id))
+		)
+			out.leavesOut.push(person.name);
+	}
+	return out;
+}
+
 /** An estimate, to the nearest ₹100: it isn't surer than that. */
 export const aboutRupees = (n: number) => Math.round(n / 100) * 100 || 0;
 
@@ -475,8 +544,10 @@ export function leftOnFiling(input: {
 	links: PayerLink[];
 	me: { inputs: TaxInputs; regime: Regime | null };
 	notes: PaidNote[];
+	/** what is in other names but taxed as the owner's, by {@link clubbedIncome} */
+	clubbed?: { income: number; tds: number };
 }): LeftOnFiling | null {
-	const { fy, lines, me } = input;
+	const { fy, lines, me, clubbed = { income: 0, tds: 0 } } = input;
 	const income = reportedPayers(lines)
 		.filter((p) => findLink(p, input.links)?.ignored !== "not_mine")
 		.flatMap((p) => p.income);
@@ -484,8 +555,8 @@ export function leftOnFiling(input: {
 		sum(income.filter((i) => ok(i.category)).map((i) => i.amount));
 	const salary = of((c) => c === "salary");
 	if (salary === 0) return null;
-	const otherIncome = of((c) => c !== "salary" && c !== "tcs");
-	const taken = sum(income.map((i) => i.tds));
+	const otherIncome = of((c) => c !== "salary" && c !== "tcs") + clubbed.income;
+	const taken = sum(income.map((i) => i.tds)) + clubbed.tds;
 	const notes = matchNotes(fy, input.notes, lines);
 	const paid =
 		paidFor(fy, lines) +

@@ -10,6 +10,7 @@ import {
 import {
 	type AisFile,
 	aisReach,
+	clubbedIncome,
 	compareReturn,
 	fyLabelForDate,
 	type ItrFigures,
@@ -339,6 +340,13 @@ export async function removePaidNote(appDb: AppDb, id: number): Promise<void> {
 	);
 }
 
+/** Before July a payer may still have months to report, and the salary's is the one that would change everything. */
+export type FilingGap =
+	| "no_rules"
+	| "stops_early"
+	| "salary_stops_early"
+	| "no_salary";
+
 export interface Official {
 	fy: string;
 	personId: string | null;
@@ -352,10 +360,12 @@ export interface Official {
 	cover: StillToCover | null;
 	/**
 	 * the owner's, for a year that has ended and has no return yet: what filing it would leave to pay, before
-	 * interest for paying late. Null without an AIS that reaches the year's end. `banksIn` false = made before July,
-	 * when banks have reported
+	 * interest for paying late. `banksIn` false = made before July, when banks have reported; `leavesOut` names whoever
+	 * has holdings that are taxed as the owner's and may not be in it
 	 */
-	filing: (LeftOnFiling & { banksIn: boolean }) | null;
+	filing: (LeftOnFiling & { banksIn: boolean; leavesOut: string[] }) | null;
+	/** why such a year with an AIS has no `filing` */
+	filingGap: FilingGap | null;
 	/** some of what is in this person's name is taxed as the owner's */
 	clubbed: boolean;
 	returned: ItrFigures | null;
@@ -438,19 +448,49 @@ export async function loadOfficial(
 	}
 
 	let filing: Official["filing"] = null;
-	if (personId === null && fy < current && fy in TAX_YEARS && ais && !itr) {
+	let filingGap: FilingGap | null = null;
+	if (personId === null && fy < current && ais && !itr) {
+		const lines = linesOf(ais.id);
 		const reach = aisReach(fy, ais);
-		const left =
-			reach === "part"
-				? null
-				: leftOnFiling({
-						fy,
-						lines: linesOf(ais.id),
-						links: linksOf(personId),
-						me: await loadYearTax(appDb, context.uid, fy),
-						notes: paidNotes,
-					});
-		filing = left && { ...left, banksIn: reach === "whole" };
+		const salaried = lines.filter(
+			(l) => l.source === "tds" && l.category === "salary",
+		);
+		const march = `${Number(fy.slice(2, 6)) + 1}-03-01`;
+		if (!(fy in TAX_YEARS)) filingGap = "no_rules";
+		else if (reach === "part") filingGap = "stops_early";
+		else if (
+			reach === "to_march" &&
+			salaried.length > 0 &&
+			!salaried.some((l) => l.date !== null && l.date >= march)
+		)
+			filingGap = "salary_stops_early";
+		else {
+			const { leavesOut, ...clubbed } = clubbedIncome({
+				fy,
+				today,
+				investments,
+				people: everyone,
+				files: rows
+					.filter((r) => r.kind === "ais" && r.personId !== null)
+					.map((r) => ({
+						personId: String(r.personId),
+						lines: linesOf(r.id),
+						links: linksOf(r.personId),
+						reportedTo: r.reportedTo,
+						fileDate: r.fileDate,
+					})),
+			});
+			const left = leftOnFiling({
+				fy,
+				lines,
+				links: linksOf(personId),
+				me: await loadYearTax(appDb, context.uid, fy),
+				notes: paidNotes,
+				clubbed,
+			});
+			if (left) filing = { ...left, banksIn: reach === "whole", leavesOut };
+			else filingGap = "no_salary";
+		}
 	}
 	const person = personId === null ? null : String(personId);
 	return {
@@ -477,6 +517,7 @@ export async function loadOfficial(
 		unread: summary?.unread ?? [],
 		cover,
 		filing,
+		filingGap,
 		clubbed:
 			person !== null &&
 			investments.some(

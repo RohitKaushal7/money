@@ -137,13 +137,13 @@ describe("lumpy categories", () => {
 		MONTHS_24.map(() => 5000),
 	);
 	// One tax payment in the final month — the shape that produced a fake "₹40,240 over budget".
-	const tax = cat("tax_paid", "Tax / TDS paid", [...Array(23).fill(0), 39_410]);
+	const tax = cat("tax_paid", "Tax / TDS paid", [...Array(23).fill(0), 41_730]);
 
 	test("a once-in-24-months payment is split out of the recurring total", () => {
 		const i = spendingInsights(trends(MONTHS_24, [rent, tax]), {
 			today: TODAY,
 		});
-		expect(i.latestOneOff).toBe(39_410);
+		expect(i.latestOneOff).toBe(41_730);
 		expect(i.latestRecurring).toBe(5000);
 		expect(i.oneOffLabels).toEqual(["Tax / TDS paid"]);
 	});
@@ -157,7 +157,7 @@ describe("lumpy categories", () => {
 	test("a short window classifies nothing — everything looks rare in three months", () => {
 		const short = trends(
 			["2026-05", "2026-06", "2026-07"],
-			[cat("tax_paid", "Tax", [0, 0, 39_410])],
+			[cat("tax_paid", "Tax", [0, 0, 41_730])],
 		);
 		expect(spendingInsights(short, { today: TODAY }).latestOneOff).toBe(0);
 	});

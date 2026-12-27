@@ -41,6 +41,7 @@ async function advance(context: UserContext, today: string) {
 				fy,
 				left: Math.round(cover.left),
 				aisTo: files.ais?.reportedTo ?? null,
+				aisMade: files.ais?.fileDate ?? null,
 			}
 		: undefined;
 }
@@ -87,7 +88,12 @@ async function filing(context: UserContext, today: string) {
 	]);
 	if (files.itr || !(profile?.salaryIncome || files.ais)) return undefined;
 	const aisReady = files.ais !== null && aisReach(fy, files.ais) === "whole";
-	return { fy, left: aisReady && left ? left.left : null, aisReady };
+	return {
+		fy,
+		left: aisReady && left ? left.left : null,
+		aisReady,
+		leavesOut: left?.leavesOut ?? [],
+	};
 }
 
 export async function loadReminderTax(

@@ -66,7 +66,7 @@ describe("whenToPay", () => {
 	const when = (left: number, today: string, likely: number | null = null) =>
 		whenToPay({ left, likely, today, fy: FY });
 	test("counts down to 15 March", () => {
-		expect(when(82204, "2026-12-27")).toEqual({
+		expect(when(48310, "2026-12-27")).toEqual({
 			tone: "due",
 			text: "By 15 March",
 			days: 78,
@@ -104,9 +104,9 @@ describe("whenToPay", () => {
 });
 
 test("likelyBy rounds, hides a trifle and never passes what is left", () => {
-	expect(likelyBy(5478, 82204)).toEqual({ more: 5500, after: 76700 });
-	expect(likelyBy(499, 82204)).toBeNull();
-	expect(likelyBy(null, 82204)).toBeNull();
+	expect(likelyBy(5478, 48310)).toEqual({ more: 5500, after: 42800 });
+	expect(likelyBy(499, 48310)).toBeNull();
+	expect(likelyBy(null, 48310)).toBeNull();
 	expect(likelyBy(9000, 3000)).toEqual({ more: 3000, after: 0 });
 	expect(likelyBy(5000, 0)).toBeNull();
 });

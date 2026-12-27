@@ -213,7 +213,7 @@ describe("readAis", () => {
 		const { lines } = read({
 			paid: [
 				taxPaid([
-					["2025-26", "39,410", "17/07/2026"],
+					["2025-26", "41,730", "17/07/2026"],
 					["2026-27", "5,000", "14/12/2026"],
 				]),
 			],
@@ -225,7 +225,7 @@ describe("readAis", () => {
 				label: "Advance Tax",
 				payer: "",
 				payerId: null,
-				amount: 39410,
+				amount: 41730,
 				tds: 0,
 				date: "2026-07-17",
 				forFy: "FY2025-26",

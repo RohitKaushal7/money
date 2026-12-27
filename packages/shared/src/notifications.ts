@@ -184,14 +184,27 @@ export interface ReminderCard {
 
 /** What the tax dates have to say; a part that has nothing to remind about is left out. */
 export interface ReminderTax {
-	/** `aisTo`: how far this year's AIS goes; null without one */
-	advance?: { fy: string; left: number; aisTo: string | null };
+	/** `aisTo`: how far this year's AIS goes, null without one; `aisMade`: when it was downloaded */
+	advance?: {
+		fy: string;
+		left: number;
+		aisTo: string | null;
+		aisMade: string | null;
+	};
 	/** `exempt`: the year's tax-free limit on long-term share gains */
 	gains?: { fy: string; exempt: number };
 	/** people whose TDS the form can stop, and what cuts it */
 	form121?: { personId: string; name: string; holdings: string[] }[];
-	/** `left`: negative = a refund, null = can't be worked out; `aisReady`: an AIS with the whole year is imported */
-	filing?: { fy: string; left: number | null; aisReady: boolean };
+	/**
+	 * `left`: negative = a refund, null = can't be worked out; `aisReady`: an AIS with the whole year is imported;
+	 * `leavesOut`: people whose holdings are taxed as the owner's and may not be in it
+	 */
+	filing?: {
+		fy: string;
+		left: number | null;
+		aisReady: boolean;
+		leavesOut: string[];
+	};
 }
 
 export interface ReminderInputs {
@@ -302,6 +315,21 @@ function leftToFile(left: number): string {
 		: `about ${amount} should come back`;
 }
 
+/**
+ * Whether an AIS has the quarter to December, the last one out before 15 March. Its returns are in by mid-February,
+ * so a file made since then that has any of the quarter has it all, though nothing may have been paid on the 31st.
+ */
+function hasDecemberQuarter(
+	aisTo: string,
+	aisMade: string | null,
+	year: number,
+): boolean {
+	return (
+		aisTo >= `${year - 1}-12-31` ||
+		(aisTo >= `${year - 1}-10-01` && (aisMade ?? "") >= `${year}-02-15`)
+	);
+}
+
 function taxReminders(today: string, tax: ReminderTax): Reminder[] {
 	const open = taxWindows(today);
 	const year = today.slice(0, 4);
@@ -321,9 +349,9 @@ function taxReminders(today: string, tax: ReminderTax): Reminder[] {
 			detail:
 				advance.aisTo === null
 					? "Import your AIS to see what's already deducted."
-					: advance.aisTo < `${Number(year) - 1}-12-31`
-						? `Your AIS stops at ${shortDate(advance.aisTo)}. Import a newer one first.`
-						: undefined,
+					: hasDecemberQuarter(advance.aisTo, advance.aisMade, Number(year))
+						? undefined
+						: `Your AIS stops at ${shortDate(advance.aisTo)}. Import a newer one first.`,
 			amountLabel: formatAmount(advance.left, "INR"),
 			dueDate: due,
 			url: "/tax",
@@ -350,17 +378,23 @@ function taxReminders(today: string, tax: ReminderTax): Reminder[] {
 				dueDate: `${year}-04-30`,
 				url: `/tax?tab=holdings&who=${p.personId}`,
 			});
-	if (open.filing && filing)
+	if (open.filing && filing) {
+		const { leavesOut } = filing;
 		out.push({
 			kind: "tax_filing_due",
 			key: `tax_filing_due:${filing.fy}:${open.filing}`,
 			lifecycle: "date",
 			title: "File your return by 31 July",
-			detail: filing.aisReady ? undefined : "Import the new AIS first.",
+			detail: !filing.aisReady
+				? "Import the new AIS first."
+				: filing.left !== null && leavesOut.length > 0
+					? `May leave out what's in ${leavesOut.map((n) => `${n}'s`).join(" and ")} name${leavesOut.length > 1 ? "s" : ""}.`
+					: undefined,
 			amountLabel: filing.left === null ? undefined : leftToFile(filing.left),
 			dueDate: `${year}-07-31`,
 			url: `/tax?fy=${filing.fy}`,
 		});
+	}
 	return out;
 }
 
