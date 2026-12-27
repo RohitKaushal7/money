@@ -364,10 +364,12 @@ export function RegimeTab({ fy }: { fy: string }) {
 								placeholder={String(Math.round(statements?.rent ?? 0))}
 								onChange={(v) => change({ rentPaid: v, metro: draft.metro })}
 							/>
-							<Hint>
-								Statements show {fmt(Math.round(statements?.rent ?? 0))}, used
-								when this is empty.
-							</Hint>
+							{(statements?.rent ?? 0) >= 1 && (
+								<Hint>
+									Statements show {fmt(Math.round(statements?.rent ?? 0))}, used
+									when this is empty.
+								</Hint>
+							)}
 						</Field>
 						<Check on={draft.metro} onChange={(metro) => change({ metro })}>
 							Metro city (half of basic; elsewhere 40%)

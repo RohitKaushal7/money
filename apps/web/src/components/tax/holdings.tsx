@@ -259,11 +259,8 @@ function Mine({
 							: null
 					}
 					ticked={ticked.includes(h.id)}
-					onTick={
-						others.length > 0 && movable.has(h.id)
-							? () => tick(h.id)
-							: undefined
-					}
+					tickable={others.length > 0}
+					onTick={movable.has(h.id) ? () => tick(h.id) : undefined}
 					onOpen={() => onOpen(h.id)}
 				/>
 			))}
@@ -386,7 +383,9 @@ function Group({
 				</span>
 				<span className="tnum font-medium">{tax}</span>
 			</button>
-			{open && children}
+			{open && (
+				<div className="mb-3 ml-[7px] border-border border-l-2">{children}</div>
+			)}
 		</div>
 	);
 }
@@ -396,6 +395,7 @@ function TaxRow({
 	max,
 	owner,
 	ticked,
+	tickable,
 	onTick,
 	onOpen,
 }: {
@@ -404,6 +404,8 @@ function TaxRow({
 	/** whose name it is in, when that isn't the owner's */
 	owner: string | null;
 	ticked: boolean;
+	/** whether the list has tick boxes; a row that can't move leaves its space empty */
+	tickable: boolean;
 	onTick?: () => void;
 	onOpen: () => void;
 }) {
@@ -412,7 +414,7 @@ function TaxRow({
 		<li
 			className={`flex items-stretch border-border border-b last:border-b-0 ${ticked ? "bg-[var(--covered)]/8" : ""}`}
 		>
-			{onTick ? (
+			{tickable && onTick ? (
 				<label className="grid w-11 shrink-0 cursor-pointer place-items-center md:w-9">
 					<input
 						type="checkbox"
@@ -423,7 +425,7 @@ function TaxRow({
 					/>
 				</label>
 			) : (
-				<span className="w-2 shrink-0" />
+				<span className={`shrink-0 ${tickable ? "w-11 md:w-9" : "w-2"}`} />
 			)}
 			<button
 				type="button"
@@ -506,33 +508,35 @@ function TryPanel({
 			aria-live="polite"
 			className="sticky bottom-2 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-card/95 px-4 py-3.5 shadow-[0_10px_30px_rgb(0_0_0/0.18)] backdrop-blur-xl"
 		>
-			<span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-				<span className="text-sm">
-					{ticked.length} in {person.name}'s name
-					<span
-						className="tnum block font-display font-medium text-2xl"
-						style={saving > 0 ? { color: "var(--covered)" } : undefined}
-					>
-						{clubbed || (result.data && saving === 0)
-							? "Saves nothing"
-							: !result.data
-								? "…"
-								: saving > 0
-									? `Saves ${fmt(saving)} a year`
-									: `Costs ${fmt(-saving)} more a year`}
+			<span className="flex flex-col">
+				<span className="flex items-center justify-between gap-2">
+					<span className="min-w-0 truncate text-sm">
+						{ticked.length} in {person.name}'s name
+					</span>
+					<span className="-my-1 -mr-2 flex shrink-0 items-center gap-1">
+						{picker}
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							className="max-md:min-h-11"
+							onClick={() => onTry({ ticked: [] })}
+						>
+							Clear
+						</Button>
 					</span>
 				</span>
-				<span className="flex items-center gap-1">
-					{picker}
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						className="max-md:min-h-11"
-						onClick={() => onTry({ ticked: [] })}
-					>
-						Clear
-					</Button>
+				<span
+					className="tnum font-display font-medium text-2xl"
+					style={saving > 0 ? { color: "var(--covered)" } : undefined}
+				>
+					{clubbed || (result.data && saving === 0)
+						? "Saves nothing"
+						: !result.data
+							? "…"
+							: saving > 0
+								? `Saves ${fmt(saving)} a year`
+								: `Costs ${fmt(-saving)} more a year`}
 				</span>
 			</span>
 			{clubbed ? (

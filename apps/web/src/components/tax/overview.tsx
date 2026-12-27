@@ -163,7 +163,7 @@ function Headline({
 	const { fmt } = useMoney();
 	const [paying, setPaying] = useState(false);
 	const { cover } = o;
-	const adds = f.people[0]?.tax ?? 0;
+	const { tax: adds = 0, taxable = 0 } = f.people[0] ?? {};
 
 	if (!cover || (!o.files.ais && cover.paid === 0)) {
 		const tax = cover?.tax ?? adds;
@@ -171,7 +171,11 @@ function Headline({
 			<section className="flex flex-col gap-3">
 				{tax < 1 ? (
 					<p className="font-display font-medium text-2xl">
-						Nothing you hold is taxed yet.
+						{taxable < 1
+							? "Nothing you hold is taxed yet."
+							: f.salary === null
+								? `Your holdings bring in ${fmt(Math.round(taxable))} of taxable income a year.`
+								: "No tax on what you hold this year."}
 					</p>
 				) : (
 					<>
@@ -190,7 +194,8 @@ function Headline({
 						>
 							Add your salary
 						</button>{" "}
-						to get this right: it decides the rate.
+						{taxable < 1 ? "to be ready" : "to see the tax"}: it decides the
+						rate.
 					</p>
 				) : (
 					<div className="flex flex-wrap items-center gap-3">

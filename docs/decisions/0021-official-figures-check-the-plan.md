@@ -46,3 +46,6 @@ numbers, and an AIS is locked with a password made of the PAN and date of birth.
 - Only ITR-2 can be read; other forms are refused by name until one has been seen.
 - Share and fund sales in the AIS are left out: their costs are the depository's estimates and differ from what is filed.
 - Holdings are only compared for this year and the one just ended, as the app keeps today's holdings and not last year's.
+- The Tax page uses one figure for this year's income besides the salary: worked out from the holdings and the AIS. One typed into
+  Old vs new replaces it there only. The after-tax KPI keeps reading the profile as before.
+- Tax the owner notes as paid counts at once, and stops counting when an imported AIS shows a payment of the same amount.

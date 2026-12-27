@@ -3,7 +3,7 @@ import { haptics } from "@/lib/haptics";
 /**
  * The app's one tab bar. On desktop an underlined strip, not pills. On a phone it becomes a segmented
  * control: a 48px pill group of 40px segments, the current one a raised chip, the shape a thumb expects.
- * Segments share the width equally; a label that still can't fit truncates rather than wrapping or pushing
+ * Segments share the width equally, or by the length of their labels once there are more than three; a label that still can't fit truncates rather than wrapping or pushing
  * the group off-screen.
  *
  * Shared so pages can't drift into slightly different tabs. Generic over the key so each caller keeps its
@@ -36,7 +36,7 @@ export function TabBar<K extends string>({
 						if (t.key !== active) haptics.selected();
 						onSelect(t.key);
 					}}
-					className={`shrink-0 whitespace-nowrap text-sm transition-colors max-md:h-10 max-md:min-w-0 max-md:flex-1 max-md:basis-0 max-md:truncate max-md:rounded-full max-md:px-2.5 md:-mb-px md:border-b-2 md:px-3 md:py-2 ${
+					className={`shrink-0 whitespace-nowrap text-sm transition-colors max-md:h-10 max-md:min-w-0 max-md:flex-1 max-md:truncate max-md:rounded-full ${tabs.length > 3 ? "max-md:basis-auto max-md:px-2" : "max-md:basis-0 max-md:px-2.5"} md:-mb-px md:border-b-2 md:px-3 md:py-2 ${
 						t.key === active
 							? "font-medium text-foreground max-md:bg-card max-md:shadow-sm md:border-foreground"
 							: "text-muted-foreground hover:text-foreground md:border-transparent"
@@ -44,7 +44,7 @@ export function TabBar<K extends string>({
 				>
 					{t.label}
 					{!!t.count && (
-						<span className="tnum ml-1.5 inline-block rounded-full bg-[var(--uncovered)] px-1.5 font-semibold text-[0.6875rem] text-neutral-950 leading-4">
+						<span className="tnum ml-1 inline-block rounded-full bg-[var(--uncovered)] px-1.5 font-semibold text-[0.6875rem] text-neutral-950 leading-4">
 							{t.count}
 							<span className="sr-only"> to settle</span>
 						</span>

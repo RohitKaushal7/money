@@ -70,7 +70,7 @@ export function AmountRow({
 }) {
 	return (
 		<span className="grid grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 text-sm">
-			<span className="truncate">{label}</span>
+			<span className="line-clamp-2 leading-tight">{label}</span>
 			<AmountBar value={value} max={max} />
 			<span className="tnum text-right">{text}</span>
 		</span>

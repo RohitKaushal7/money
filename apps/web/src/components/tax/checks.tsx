@@ -67,7 +67,7 @@ export function Checks({
 						type="button"
 						variant="outline"
 						size="sm"
-						className="max-md:min-h-11"
+						className="ml-auto max-md:min-h-11"
 						onClick={onImport}
 					>
 						<FileUp className="size-3.5" /> Import AIS or ITR
@@ -163,18 +163,21 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 	});
 	const f = o.figures;
 	const todo = useRef<HTMLUListElement>(null);
+	const head = useRef<HTMLHeadingElement>(null);
+	/** whether something was settled here, so that arriving never moves the focus */
+	const used = useRef(false);
 	const open = openItems(f);
 	// When a row is settled and goes, the keyboard moves to the one that took its place.
 	const at = useRef(0);
 	const total = open.total;
 	const before = useRef(total);
 	useEffect(() => {
-		if (total < before.current && todo.current) {
-			const rows = todo.current.querySelectorAll<HTMLElement>("[data-item]");
-			if (todo.current.dataset.used === "yes")
-				rows[Math.min(at.current, rows.length - 1)]?.focus({
-					preventScroll: true,
-				});
+		if (total < before.current && used.current) {
+			const rows = [
+				...(todo.current?.querySelectorAll<HTMLElement>("[data-item]") ?? []),
+			];
+			const next = rows[Math.min(at.current, rows.length - 1)] ?? head.current;
+			next?.focus({ preventScroll: true });
 		}
 		before.current = total;
 	}, [total]);
@@ -223,7 +226,11 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 			{f.compared !== null && (
 				<div className="flex flex-col gap-2">
 					<div className="flex items-baseline justify-between gap-3">
-						<h2 className="font-display font-medium text-2xl">
+						<h2
+							ref={head}
+							tabIndex={-1}
+							className="font-display font-medium text-2xl outline-none"
+						>
 							{total === 0 ? "All settled" : `${total} to settle`}
 						</h2>
 						<span className="text-muted-foreground text-sm">
@@ -273,7 +280,7 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 								...(todo.current?.querySelectorAll("[data-item]") ?? []),
 							];
 							at.current = Math.max(0, row ? rows.indexOf(row) : 0);
-							if (todo.current) todo.current.dataset.used = "yes";
+							used.current = true;
 						}}
 					>
 						{suggested.map((p) => (
@@ -605,7 +612,7 @@ function Act({
 			type="button"
 			variant={quiet ? "ghost" : "outline"}
 			size="sm"
-			className="shrink-0 max-md:min-h-11"
+			className={`shrink-0 max-md:min-h-11 ${quiet ? "-mx-3" : ""}`}
 			disabled={disabled}
 			onClick={onClick}
 		>
@@ -655,39 +662,44 @@ function Compared({ o }: { o: Official }) {
 			<h2 className="font-display font-medium text-2xl">
 				{rows.length} difference{rows.length === 1 ? "" : "s"}
 			</h2>
-			<table className="tnum w-full text-sm">
-				<thead>
-					<tr className="border-border border-b text-muted-foreground text-xs">
-						<th scope="col" className="py-2 text-left font-normal">
-							<span className="sr-only">What</span>
-						</th>
-						<th scope="col" className="py-2 pl-3 text-right font-normal">
-							In the return
-						</th>
-						<th scope="col" className="py-2 pl-3 text-right font-normal">
-							In the AIS
-						</th>
-						<th scope="col" className="py-2 pl-3 text-right font-normal">
-							Difference
-						</th>
-					</tr>
-				</thead>
-				<tbody>
-					{rows.map((r) => (
-						<tr key={r.key} className="border-border border-b last:border-b-0">
-							<th scope="row" className="py-2.5 text-left font-normal">
-								{r.label}
+			<div className="overflow-x-auto">
+				<table className="tnum w-full text-sm [&_td]:whitespace-nowrap">
+					<thead>
+						<tr className="border-border border-b text-muted-foreground text-xs">
+							<th scope="col" className="py-2 text-left font-normal">
+								<span className="sr-only">What</span>
 							</th>
-							<td className="py-2.5 pl-3 text-right">{fmt(r.filed)}</td>
-							<td className="py-2.5 pl-3 text-right">{fmt(r.ais)}</td>
-							<td className="py-2.5 pl-3 text-right font-medium">
-								{r.filed > r.ais ? "+" : "−"}
-								{fmt(Math.abs(r.filed - r.ais))}
-							</td>
+							<th scope="col" className="py-2 pl-3 text-right font-normal">
+								Return
+							</th>
+							<th scope="col" className="py-2 pl-3 text-right font-normal">
+								AIS
+							</th>
+							<th scope="col" className="py-2 pl-3 text-right font-normal">
+								Difference
+							</th>
 						</tr>
-					))}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{rows.map((r) => (
+							<tr
+								key={r.key}
+								className="border-border border-b last:border-b-0"
+							>
+								<th scope="row" className="py-2.5 text-left font-normal">
+									{r.label}
+								</th>
+								<td className="py-2.5 pl-3 text-right">{fmt(r.filed)}</td>
+								<td className="py-2.5 pl-3 text-right">{fmt(r.ais)}</td>
+								<td className="py-2.5 pl-3 text-right font-medium">
+									{r.filed > r.ais ? "+" : "−"}
+									{fmt(Math.abs(r.filed - r.ais))}
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
 			{commissionExplains(d.income, d.commission) && (
 				<p className="text-pretty text-muted-foreground text-sm">
 					{fmt(d.commission)} of commission or other income in the AIS may be
