@@ -21,10 +21,11 @@ import {
 	toInvestment,
 } from "../holdings";
 import { protectedProcedure } from "../index";
+import { loadAfterTaxEnabled } from "../tax-profile";
+import { loadHoldingTaxRate } from "../tax-rates";
 import { captureCoverageSnapshot, loadCoverageHistory } from "./coverage";
 import { loadRates } from "./currency";
 import { freezeEstimates, paymentProcedures } from "./payments";
-import { loadAfterTaxEnabled, loadKpiTaxRate } from "./tax";
 
 /**
  * The **Plan** router (ADR-0011 revised / ADR-0014/0015) — reads and writes the SQLite plan (investments +
@@ -238,16 +239,16 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's headline KPI: how much of their monthly expenses is covered by passive income, in three nested tiers computed from the plan (holdings and recurring expenses, not bank statements; holdings with countsInPlan false are left out). Takes no input. Returns `expenses` (total monthly recurring expenses, INR) and three tiers `cash`, `fixed`, `total`, each `{ income, ratio }`: `income` is monthly INR and `ratio` is income ÷ expenses (1 = fully covered, null when there are no expenses). `cash` = interest actually deposited to the bank (income holdings with payout cash); `fixed` = every income-class holding's expected return (cash + accruing); `total` = every holding's expected return including growth holdings. Foreign-currency amounts are converted to INR. When the owner's after-tax switch is on, income-holding returns are netted by their marginal tax rate. Side effect: it also saves this month's snapshot for the coverage history.",
+					"The owner's headline KPI: how much of their monthly expenses is covered by passive income, in three nested tiers computed from the plan (holdings and recurring expenses, not bank statements; holdings with countsInPlan false are left out). Takes no input. Returns `expenses` (total monthly recurring expenses, INR) and three tiers `cash`, `fixed`, `total`, each `{ income, ratio }`: `income` is monthly INR and `ratio` is income ÷ expenses (1 = fully covered, null when there are no expenses). `cash` = interest actually deposited to the bank (income holdings with payout cash); `fixed` = every income-class holding's expected return (cash + accruing); `total` = every holding's expected return including growth holdings. Foreign-currency amounts are converted to INR. When the owner's after-tax switch is on, income-holding returns are netted by tax: nothing for a taxFree holding, the owner's marginal rate for the owner's, and for one in another person's name the rate that person really pays. Side effect: it also saves this month's snapshot for the coverage history.",
 			},
 		})
 		.handler(async ({ context }) => {
-			const [invs, recs, rates, afterTax, taxRate] = await Promise.all([
+			const [invs, recs, rates, afterTax, rateOf] = await Promise.all([
 				listCountedInvestments(context.appDb),
 				listRecurring(context.appDb),
 				loadRates(context.controlDb),
 				loadAfterTaxEnabled(context.appDb),
-				loadKpiTaxRate(context.appDb, context.uid),
+				loadHoldingTaxRate(context),
 			]);
 			const inrInvestments = invs.map((i) => investmentToInr(i, rates));
 			const inrRecurring = recs.map((r) => recurringToInr(r, rates));
@@ -266,7 +267,7 @@ export const planRouter = {
 
 			return coverageLadder({
 				investments: afterTax
-					? inrInvestments.map((i) => netIncomeOfTax(i, taxRate))
+					? inrInvestments.map((i) => netIncomeOfTax(i, rateOf(i)))
 					: inrInvestments,
 				recurring: inrRecurring,
 				today: todayISO(),
@@ -286,13 +287,15 @@ export const planRouter = {
 			},
 		})
 		.handler(async ({ context }) => {
-			const [afterTax, taxRate] = await Promise.all([
+			const [afterTax, rateOf, current] = await Promise.all([
 				loadAfterTaxEnabled(context.appDb),
-				loadKpiTaxRate(context.appDb, context.uid),
+				loadHoldingTaxRate(context),
+				listInvestments(context.appDb),
 			]);
 			return loadCoverageHistory(context.appDb, {
 				afterTax,
-				taxRate,
+				rateOf,
+				current,
 				today: todayISO(),
 			});
 		}),
@@ -307,12 +310,12 @@ export const planRouter = {
 			},
 		})
 		.handler(async ({ context }) => {
-			const [invs, recs, rates, afterTax, taxRate] = await Promise.all([
+			const [invs, recs, rates, afterTax, rateOf] = await Promise.all([
 				listCountedInvestments(context.appDb),
 				listRecurring(context.appDb),
 				loadRates(context.controlDb),
 				loadAfterTaxEnabled(context.appDb),
-				loadKpiTaxRate(context.appDb, context.uid),
+				loadHoldingTaxRate(context),
 			]);
 			// Holdings go in gross; the summary nets only the ₹ returns, so every rate it hands back is the
 			// pre-tax one the owner entered — never a netted figure an editor could save back as pre-tax.
@@ -320,7 +323,7 @@ export const planRouter = {
 				investments: invs.map((i) => investmentToInr(i, rates)),
 				recurring: recs.map((r) => recurringToInr(r, rates)),
 				today: todayISO(),
-				taxRate: afterTax ? taxRate : 0,
+				taxRate: afterTax ? rateOf : 0,
 			});
 		}),
 

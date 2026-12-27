@@ -6,6 +6,7 @@ import {
 	type Investment,
 	monthOf,
 	netIncomeOfTax,
+	overlayTaxFields,
 	type RecurringExpense,
 } from "@money/shared";
 import { asc, eq } from "drizzle-orm";
@@ -66,11 +67,19 @@ export async function captureCoverageSnapshot(
 /**
  * Replay every captured month through the *current* `coverageLadder`, so the whole series is comparable
  * even across changes to the KPI definition. The after-tax netting is applied here rather than being
- * frozen into storage, so toggling it re-renders history consistently instead of mixing two modes.
+ * frozen into storage, so toggling it re-renders history consistently instead of mixing two modes; for the
+ * same reason every month uses today's tax status of each holding ({@link overlayTaxFields}).
  */
 export async function loadCoverageHistory(
 	appDb: AppDb,
-	opts: { afterTax: boolean; taxRate: number; today: string },
+	opts: {
+		afterTax: boolean;
+		/** the after-tax rate for a holding */
+		rateOf: (inv: Investment) => number;
+		/** today's holdings, which say how past ones are taxed */
+		current: Investment[];
+		today: string;
+	},
 ): Promise<CoveragePoint[]> {
 	const rows = await appDb
 		.select({
@@ -90,7 +99,9 @@ export async function loadCoverageHistory(
 			continue;
 		}
 		const investments = opts.afterTax
-			? snapshot.investments.map((i) => netIncomeOfTax(i, opts.taxRate))
+			? overlayTaxFields(snapshot.investments, opts.current).map((i) =>
+					netIncomeOfTax(i, opts.rateOf(i)),
+				)
 			: snapshot.investments;
 		points.push({
 			month: row.month,

@@ -143,7 +143,7 @@ export function taxForecast(input: {
 			),
 		),
 	];
-	const everyone: (Partial<Person> & {
+	const everyone: (Partial<Omit<Person, "id" | "name">> & {
 		id: string | null;
 		name: string | null;
 	})[] = [
@@ -152,7 +152,7 @@ export function taxForecast(input: {
 		...lost.map((id) => ({ id, name: "Unknown person" })),
 	];
 
-	const totals = new Map(
+	const totals = new Map<string | null, { taxable: number; tax: number }>(
 		everyone.map((p) => {
 			const taxable = incomeOf(p.id, false);
 			return [p.id, { taxable, tax: taxOf(p.id, taxable) }];
@@ -226,4 +226,20 @@ export function taxForecast(input: {
 		people: result,
 		totalTax: result.reduce((sum, p) => sum + p.tax, 0),
 	};
+}
+
+/**
+ * The rate the after-tax KPI takes off a holding's return. Another person's is what they really pay: their tax
+ * over their taxable income, nil while they owe nothing. When that can't be known the owner's own rate stands in,
+ * so coverage is never flattered by a failure.
+ */
+export function kpiTaxRate(
+	inv: Investment,
+	ctx: { people: Person[]; meRate: number; forecast: TaxForecast | null },
+): number {
+	if (inv.taxFree) return 0;
+	const payer = taxedAs(inv, ctx.people);
+	if (payer === null || !ctx.people.some((p) => p.id === payer))
+		return ctx.meRate;
+	return ctx.forecast?.people.find((p) => p.id === payer)?.rate ?? ctx.meRate;
 }

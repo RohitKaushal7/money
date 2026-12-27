@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { asOfFor, monthEnd, monthOf } from "./coverage-history";
+import {
+	asOfFor,
+	monthEnd,
+	monthOf,
+	overlayTaxFields,
+} from "./coverage-history";
 import { coverageLadder } from "./plan";
 import type { Investment } from "./types";
 
@@ -101,5 +106,58 @@ describe("replaying a month that contained a since-matured holding", () => {
 			today,
 		});
 		expect(naive.total.income).toBe(0); // the bug asOfFor prevents
+	});
+});
+
+describe("overlayTaxFields", () => {
+	const one = (snapshot: Partial<Investment>, current: Investment[]) => {
+		const [out] = overlayTaxFields([inv({ id: "old", ...snapshot })], current);
+		return { taxFree: out?.taxFree, ownerId: out?.ownerId };
+	};
+
+	test("a holding that still exists takes its tax status from today", () => {
+		expect(
+			one({ taxFree: false }, [
+				inv({ id: "old", taxFree: true, ownerId: "7" }),
+			]),
+		).toEqual({ taxFree: true, ownerId: "7" });
+		// back in the owner's name: the snapshot's old owner must not linger
+		expect(
+			one({ taxFree: true, ownerId: "7" }, [
+				inv({ id: "old", taxFree: false }),
+			]),
+		).toEqual({ taxFree: false, ownerId: undefined });
+	});
+
+	test("one that is gone keeps what the snapshot recorded", () => {
+		expect(
+			one({ taxFree: true, ownerId: "7", group: "G" }, [
+				inv({ id: "x", group: "G", taxFree: false }),
+			]),
+		).toEqual({ taxFree: true, ownerId: "7" });
+	});
+
+	test("one that is gone and predates the setting follows its group, if the group agrees", () => {
+		const g = (id: string, taxFree: boolean) =>
+			inv({ id, group: "G", taxFree });
+		expect(one({ group: "G" }, [g("x", true), g("y", true)]).taxFree).toBe(
+			true,
+		);
+		expect(one({ group: "G" }, [g("x", true), g("y", false)]).taxFree).toBe(
+			false,
+		);
+		expect(one({ group: "H" }, [g("x", true)]).taxFree).toBe(false);
+		expect(one({}, [g("x", true)])).toEqual({
+			taxFree: false,
+			ownerId: undefined,
+		});
+	});
+
+	test("what counted that month is history, and stays", () => {
+		const [out] = overlayTaxFields(
+			[inv({ id: "old" })],
+			[inv({ id: "old", taxFree: true, countsInPlan: false })],
+		);
+		expect(out?.countsInPlan).toBeUndefined();
 	});
 });

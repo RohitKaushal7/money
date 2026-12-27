@@ -7,6 +7,8 @@
  * directly (ADR-0007).
  */
 
+import type { Investment } from "./types";
+
 /** YYYY-MM for a date. Defaults to the server clock's today. */
 export function monthOf(date = new Date()): string {
 	return date.toISOString().slice(0, 7);
@@ -36,4 +38,32 @@ export function asOfFor(month: string, today: string): string {
 	const end = monthEnd(month);
 	if (!end) return today;
 	return end < today ? end : today;
+}
+
+/**
+ * A past month's holdings with today's tax status. Whether a holding is tax-free, and whose name it is in, is
+ * a fact about the holding rather than the month, and taxing old months by an older idea of it would draw a jump
+ * in the trend that never happened.
+ *
+ * A holding that is gone keeps what the snapshot recorded. One recorded before these settings existed follows
+ * its group when everything left in it agrees, else it is taxable and the owner's. `countsInPlan` is left as it
+ * was: a snapshot holds only what counted that month.
+ */
+export function overlayTaxFields(
+	snapshot: Investment[],
+	current: Investment[],
+): Investment[] {
+	const byId = new Map(current.map((i) => [i.id, i]));
+	return snapshot.map((inv) => {
+		let from: Investment | undefined = byId.get(inv.id);
+		if (!from && inv.taxFree !== undefined) from = inv;
+		if (!from && inv.group) {
+			const [first, ...rest] = current.filter((i) => i.group === inv.group);
+			const agree = rest.every(
+				(i) => !!i.taxFree === !!first?.taxFree && i.ownerId === first?.ownerId,
+			);
+			if (agree) from = first;
+		}
+		return { ...inv, taxFree: !!from?.taxFree, ownerId: from?.ownerId };
+	});
 }

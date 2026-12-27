@@ -225,15 +225,20 @@ export function wealthSummary(input: {
 	recurring: RecurringExpense[];
 	today?: string;
 	/**
-	 * Marginal rate to net income-class returns by (the after-tax KPI switch); omit or 0 for pre-tax. Only
-	 * the ₹ returns are netted — every rate in the result stays the pre-tax one, as entered.
+	 * Rate to net income-class returns by (the after-tax KPI switch), one for all or worked out per holding;
+	 * omit or 0 for pre-tax. Only the ₹ returns are netted — every rate in the result stays the pre-tax one, as
+	 * entered.
 	 */
-	taxRate?: number;
+	taxRate?: number | ((inv: Investment) => number);
 }): WealthSummary {
-	const taxRate = input.taxRate ?? 0;
+	const { taxRate = 0 } = input;
+	const rateOf = typeof taxRate === "function" ? taxRate : () => taxRate;
 	const live: HoldingMember[] = input.investments
 		.filter((i) => isLive(i, input.today))
-		.map((i) => ({ ...i, monthly: monthlyReturn(netIncomeOfTax(i, taxRate)) }));
+		.map((i) => ({
+			...i,
+			monthly: monthlyReturn(netIncomeOfTax(i, rateOf(i))),
+		}));
 	const totalValue = live.reduce((s, i) => s + (i.currentValue ?? 0), 0);
 	const annualReturn = live.reduce((s, i) => s + i.monthly * 12, 0);
 	const monthlyExpenses = input.recurring.reduce(

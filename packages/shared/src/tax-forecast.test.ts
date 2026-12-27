@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Person } from "./people";
 import { ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
-import { type TaxForecast, taxForecast } from "./tax-forecast";
+import { kpiTaxRate, type TaxForecast, taxForecast } from "./tax-forecast";
 import type { Investment } from "./types";
 
 /** Every extra rupee on top of this salary is taxed at 31.2%. */
@@ -281,5 +281,27 @@ describe("the figures hold together", () => {
 			["zz", "Unknown person"],
 		]);
 		expect(of(f, null).tax).toBe(0);
+	});
+});
+
+describe("the after-tax KPI's rate for a holding", () => {
+	const big = holding({
+		id: "big",
+		ownerId: "a",
+		currentValue: 15_000_000,
+		annualRate: 0.1,
+	});
+	const ctx = { people: [a], meRate: 0.3, forecast: run([big], [a]) };
+
+	test("is nil when tax-free, the owner's for the owner's, theirs for theirs", () => {
+		expect(kpiTaxRate({ ...fd, taxFree: true }, ctx)).toBe(0);
+		expect(kpiTaxRate({ ...big, taxFree: true }, ctx)).toBe(0);
+		expect(kpiTaxRate(fd, ctx)).toBe(0.3);
+		expect(kpiTaxRate(big, ctx)).toBeCloseTo(0.0728, 6);
+	});
+
+	test("falls back to the owner's when theirs can't be known", () => {
+		expect(kpiTaxRate(big, { ...ctx, forecast: null })).toBe(0.3);
+		expect(kpiTaxRate({ ...big, ownerId: "zz" }, ctx)).toBe(0.3);
 	});
 });
