@@ -118,7 +118,8 @@ beforeAll(async () => {
 	await db.execute(`INSERT INTO recurring_expenses (id, name, amount, paid_with) VALUES
 		(1, 'a', 1, 'card a'), (2, 'b', 1, '  Card A '), (3, 'c', 1, 'UPI'), (4, 'd', 1, NULL)`);
 
-	await runAppMigrations(url);
+	// Only as far as the carry-over; the last test takes the next step.
+	await migrateUpTo("app", url, "0020_drop_old_card_tables", dir);
 	// A connection from before the migration can still answer with the old columns.
 	db.close();
 	db = createClient({ url });
@@ -195,15 +196,27 @@ test("Paid with links where it names a card, and stays text where it doesn't", a
 	]);
 });
 
-test("nothing old is deleted yet", async () => {
-	for (const [table, n] of [
-		["cards", 5],
-		["card_reward_rules", 4],
-		["card_extras", 2],
-		["card_spend_profile", 1],
-		["card_assignments", 2],
-	] as const) {
-		const rs = await db.execute(`SELECT count(*) AS n FROM ${table}`);
-		expect(Number(rs.rows[0]?.n)).toBe(n);
-	}
+test("0020 drops the old tables and columns, and every card keeps everything else", async () => {
+	const kept =
+		"SELECT id, name, bank_id, last4, why, verdict, usage, uses, notes, own_limit, bill_day, due_day, opened, annual_fee, fee_waiver, fee_expense_id, closed_on, created_at, updated_at FROM cards ORDER BY id";
+	const before = (await db.execute(kept)).rows;
+	const expenses = "SELECT * FROM recurring_expenses ORDER BY id";
+	const paid = (await db.execute(expenses)).rows;
+	expect(before).toHaveLength(5);
+
+	await runAppMigrations(url);
+	db.close();
+	db = createClient({ url });
+
+	expect((await db.execute(kept)).rows).toEqual(before);
+	expect((await db.execute(expenses)).rows).toEqual(paid);
+	const cols = await db.execute("PRAGMA table_info(cards)");
+	expect(cols.rows.map((c) => c.name).sort()).toEqual(
+		(/SELECT (.+) FROM/.exec(kept)?.[1] ?? "").split(", ").sort(),
+	);
+	const tables = await db.execute(
+		"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'card%'",
+	);
+	expect(tables.rows.map((t) => t.name)).toEqual(["cards"]);
+	expect((await db.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
 });

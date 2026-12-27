@@ -49,7 +49,6 @@ Architecture, boundaries, and docs only (this session):
 
 - Monthly-vs-yearly payout, early insurance payout, FD calculators, withdrawal plans, loan-vs-investment.
 - ✅ (2026-12-27) Cards in the owner's own words: which to pay with, what each costs, when to close it (ADR-0020).
-  **Next:** drop the superseded card tables one release after migration 0019.
 - Saved configs use `saved_configs`.
 
 ## Cross-cutting / open questions (`init.md` §6)

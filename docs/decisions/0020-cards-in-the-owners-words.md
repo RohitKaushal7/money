@@ -29,8 +29,8 @@ bills are due, and what closing one changes.
 7. **Dates come from two days of the month** (bill and due) in Indian time, and the owner says whether a card is used,
    except that paying something in Plan counts as use.
 8. **Only the last four digits** of a card number are accepted, and card numbers are blanked in the server's log.
-9. **The old tables go in two steps.** Migration 0019 writes everything they say into each card's notes; the release after
-   it drops them, once the notes have been looked at.
+9. **The old tables went in two steps.** Migration 0019 wrote everything they said into each card's notes; 0020, a release
+   later, dropped them once the owner had looked the cards over.
 
 ## Alternatives considered
 
@@ -46,4 +46,5 @@ bills are due, and what closing one changes.
 - Two cards can be starred for the same thing. Both are shown.
 - An install that still keeps cards in `control.db` (before 2026-08-18) has to start v1.11.0 once first; later versions
   refuse to start rather than lose them.
-- Changes to expenses logged before `paid_card_id` existed can't be undone, as with earlier new columns.
+- Changes to expenses logged before `paid_card_id` existed can't be undone, as with earlier new columns, nor can changes
+  to cards from before 0020 dropped theirs.
