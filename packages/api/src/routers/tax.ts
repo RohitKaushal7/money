@@ -21,6 +21,7 @@ import {
 	resolveKpiTaxRate,
 	toInputs,
 } from "../tax-profile";
+import { loadForecast } from "../tax-rates";
 
 export { resolveKpiTaxRate } from "../tax-profile";
 
@@ -165,6 +166,65 @@ export const taxRouter = {
 				),
 				hraExemption: inputs.deductions.hra,
 				availableFys: Object.keys(TAX_YEARS),
+			};
+		}),
+
+	/** What each holding costs in tax over a full year, per person, and what moving some would save. */
+	forecast: protectedProcedure
+		.meta({
+			mcp: {
+				kind: "read",
+				description:
+					"What the holdings cost in income tax, holding by holding and person by person, to plan whose name to hold what in. It is a full year at today's holdings, not the tax due for the year so far, and leaves out TDS already cut. Input, optional: `moves`, a list of `{ holdingId, ownerId }` (`ownerId` a person's id from people_list, or null for the owner) to try holdings in other names; nothing is saved, and `saving` then says how much less tax everyone would pay together a year (negative = more). Returns `people`, the owner first (id and name null). Each has `taxable` and `taxFree` yearly income, `tax` (for the owner: what the holdings add on top of the salary), `rate`, `holdings` in their name (each with `yearlyIncome` and `tax`, null when growth, matured or inactive), and `room` (null for the owner) with `noTds` (how much more they can earn while Form 121 still stops TDS), `noTax` (how much more before any tax is due) and `returnAbove` (above this income they must file a return). `clubbed` true means the holding is in their name but the law taxes it as the owner's: money the owner gave a spouse or son's wife, or a minor child's. Also returns `totalTax`, `fy`, `salary` (null when none is saved: the owner's tax then can't be judged), and `profileFy` / `rulesFy`, the years the salary and the tax rules come from. Amounts are INR.",
+			},
+		})
+		.input(
+			z.object({
+				moves: z
+					.array(
+						z.object({
+							holdingId: z.coerce.number().int().positive(),
+							ownerId: z.coerce.number().int().positive().nullable(),
+						}),
+					)
+					.max(500)
+					.optional(),
+			}),
+		)
+		.handler(async ({ context, input }) => {
+			const { my, forecast: now } = await loadForecast(context);
+			let forecast = now;
+			let saving: number | null = null;
+			if (input.moves?.length) {
+				const holdings = new Set(
+					now.people.flatMap((p) => p.holdings.map((h) => h.id)),
+				);
+				const known = new Set(now.people.map((p) => p.id));
+				const moves = input.moves.map((m) => {
+					const holdingId = String(m.holdingId);
+					const ownerId = m.ownerId === null ? null : String(m.ownerId);
+					if (!holdings.has(holdingId)) {
+						throw new ORPCError("BAD_REQUEST", {
+							message: `No holding has the id ${holdingId}.`,
+						});
+					}
+					if (!known.has(ownerId)) {
+						throw new ORPCError("BAD_REQUEST", {
+							message: `No person has the id ${ownerId}.`,
+						});
+					}
+					return { holdingId, ownerId };
+				});
+				({ forecast } = await loadForecast(context, moves));
+				saving = now.totalTax - forecast.totalTax;
+			}
+			return {
+				fy: my.currentFy,
+				profileFy: my.profileFy,
+				rulesFy: my.rulesFy,
+				salary: my.salary,
+				...forecast,
+				saving,
 			};
 		}),
 
