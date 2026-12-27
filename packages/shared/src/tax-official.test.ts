@@ -3,6 +3,7 @@ import type { Person } from "./people";
 import { computeRegime, ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
 import type { ItrFigures, TaxLine } from "./tax-files";
 import {
+	aboutRupees,
 	aisReach,
 	compareReturn,
 	leftOnFiling,
@@ -625,6 +626,12 @@ test("how much of a year an AIS can speak for", () => {
 	expect(reach("2026-03-31", null)).toBe("to_march");
 	expect(reach("2026-03-30", "2026-06-30")).toBe("part");
 	expect(reach(null, null)).toBe("part");
+});
+
+test("an estimate is given to the hundred", () => {
+	expect(aboutRupees(27_460)).toBe(27_500);
+	expect(aboutRupees(-4_210)).toBe(-4_200);
+	expect(Object.is(aboutRupees(-30), 0)).toBe(true);
 });
 
 describe("leftOnFiling", () => {

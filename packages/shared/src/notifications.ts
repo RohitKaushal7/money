@@ -1,6 +1,7 @@
 import { toISODate } from "./dates";
 import { isCounted } from "./people";
 import { daysUntil, nextPayment } from "./schedule";
+import { aboutRupees } from "./tax-official";
 import type { Investment, RecurringExpense } from "./types";
 
 /**
@@ -293,7 +294,7 @@ function nameUpToThree(names: string[]): string {
 
 /** What is left on filing, as the estimate it is. */
 function leftToFile(left: number): string {
-	const about = Math.round(left / 100) * 100;
+	const about = aboutRupees(left);
 	if (about === 0) return "nothing left to pay";
 	const amount = formatAmount(Math.abs(about), "INR");
 	return about > 0

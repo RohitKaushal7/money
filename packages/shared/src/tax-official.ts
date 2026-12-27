@@ -444,6 +444,9 @@ export function stillToCover(input: {
 	};
 }
 
+/** An estimate, to the nearest ₹100: it isn't surer than that. */
+export const aboutRupees = (n: number) => Math.round(n / 100) * 100 || 0;
+
 export interface LeftOnFiling {
 	/** the whole year's, the salary's included */
 	tax: number;

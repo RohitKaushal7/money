@@ -49,3 +49,7 @@ numbers, and an AIS is locked with a password made of the PAN and date of birth.
 - The Tax page uses one figure for this year's income besides the salary: worked out from the holdings and the AIS. One typed into
   Old vs new replaces it there only. The after-tax KPI keeps reading the profile as before.
 - Tax the owner notes as paid counts at once, and stops counting when an imported AIS shows a payment of the same amount.
+- Once a year has ended, and until its return is imported, the page and the July reminder say about what filing will leave to
+  pay. That goes by the AIS alone, not the holdings, and there is no figure when the AIS stops early or has no salary in it: the
+  tax deducted from a salary would be missing with it.
+- The tax reminders (March, April, July) follow dates fixed by law, so they can be switched off but not moved.

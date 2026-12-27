@@ -5,9 +5,13 @@ import {
 	CalendarClock,
 	CalendarX,
 	CreditCard,
+	FileCheck,
 	FileUp,
+	HandCoins,
 	Landmark,
 	type LucideIcon,
+	Percent,
+	ShieldCheck,
 	TrendingUp,
 } from "lucide-react";
 import { maskDigits } from "@/lib/format";
@@ -26,6 +30,10 @@ const KIND_ICON: Record<string, LucideIcon> = {
 	statement_import_due: FileUp,
 	card_bill_due: CreditCard,
 	card_fee_due: BadgeIndianRupee,
+	tax_advance_due: Percent,
+	tax_gains_check: HandCoins,
+	tax_form_121: ShieldCheck,
+	tax_filing_due: FileCheck,
 };
 
 export function NotificationList({ onClose }: { onClose?: () => void }) {
@@ -97,11 +105,11 @@ export function NotificationList({ onClose }: { onClose?: () => void }) {
 										)}
 									</span>
 									<span className="min-w-0 flex-1">
-										<span className="block truncate font-medium text-sm">
+										<span className="line-clamp-3 text-pretty font-medium text-sm leading-snug">
 											{r.title}
 										</span>
 										{sub && (
-											<span className="tnum block truncate text-muted-foreground text-xs">
+											<span className="tnum line-clamp-3 text-pretty text-muted-foreground text-xs">
 												{sub}
 											</span>
 										)}

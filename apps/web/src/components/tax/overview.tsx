@@ -1,4 +1,10 @@
-import { type ForecastPerson, formatDate, TAX_YEARS } from "@money/shared";
+import {
+	aboutRupees,
+	aisReach,
+	type ForecastPerson,
+	formatDate,
+	TAX_YEARS,
+} from "@money/shared";
 import { Button } from "@money/ui/components/button";
 import { Input } from "@money/ui/components/input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -715,13 +721,118 @@ function Regime({ fy, onGo }: { fy: string; onGo: Go }) {
 	);
 }
 
+/** A year that has ended and isn't filed yet: about what filing will take, by the AIS. */
+function Filing({
+	fy,
+	today,
+	filing,
+	onImport,
+}: {
+	fy: string;
+	today: string;
+	filing: NonNullable<Official["filing"]>;
+	onImport: () => void;
+}) {
+	const { fmt } = useMoney();
+	const [paying, setPaying] = useState(false);
+	const left = aboutRupees(filing.left);
+	return (
+		<section className="flex flex-col gap-5">
+			<div className="flex flex-col items-start gap-3">
+				{left === 0 ? (
+					<p
+						className="font-display font-medium text-4xl"
+						style={{ color: "var(--covered)" }}
+					>
+						Nothing left to pay
+					</p>
+				) : (
+					<>
+						<p className="text-muted-foreground">
+							{left > 0
+								? "About this much to pay when you file"
+								: "About this much should come back"}
+						</p>
+						<p
+							className={BIG}
+							style={{ color: left > 0 ? OWED : "var(--covered)" }}
+						>
+							{fmt(Math.abs(left))}
+						</p>
+					</>
+				)}
+				{(left > 0 || filing.notes.length > 0) && !paying && (
+					<Button
+						type="button"
+						variant="ghost"
+						onClick={() => setPaying(true)}
+						className="-ml-3 rounded-full max-md:min-h-11"
+					>
+						<Check className="size-4" /> I've paid some
+					</Button>
+				)}
+			</div>
+			{paying && (
+				<PaidForm fy={fy} today={today} onDone={() => setPaying(false)} />
+			)}
+			<SplitBar
+				parts={[
+					{
+						label: "Deducted",
+						value: filing.taken,
+						text: fmt(Math.round(filing.taken)),
+						tone: "paid",
+					},
+					{
+						label: "Paid by you",
+						value: filing.paid,
+						text: fmt(Math.round(filing.paid)),
+						tone: "you",
+					},
+					{
+						label: "Still to pay",
+						value: Math.max(0, left),
+						text: `about ${fmt(left)}`,
+						tone: "left",
+					},
+				]}
+			/>
+			<PaidNotes notes={filing.notes} />
+			{!filing.banksIn && (
+				<div className="flex flex-wrap items-center gap-3">
+					<span className="text-pretty text-sm">
+						Banks may not have reported when this AIS was made. Import a newer
+						one{today < `${Number(fy.slice(2, 6)) + 1}-07-01` && " in July"}.
+					</span>
+					<Button
+						type="button"
+						variant="outline"
+						onClick={onImport}
+						className="max-md:min-h-11"
+					>
+						<FileUp className="size-4" /> Import AIS
+					</Button>
+				</div>
+			)}
+			<p className="text-pretty text-muted-foreground text-xs">
+				By your AIS: about {fmt(aboutRupees(filing.tax))} tax on{" "}
+				{fmt(Math.round(filing.salary + filing.otherIncome))} of income,{" "}
+				{filing.regime} regime. Leaves out interest for paying late, and share
+				and fund gains unless you typed them in Old vs new.
+			</p>
+		</section>
+	);
+}
+
 /** A year that is over: what was filed, or what the AIS has until it is. */
 export function PastOverview({
 	fy,
+	today,
 	onGo,
 	onImport,
 }: {
 	fy: string;
+	today: string;
 	onGo: Go;
 	onImport: () => void;
 }) {
@@ -741,13 +852,14 @@ export function PastOverview({
 					: "Loading…"}
 			</p>
 		);
-	const { returned: r, figures, differences: d } = o;
+	const { returned: r, figures, differences: d, filing } = o;
+	const { ais } = o.files;
 	if (!r && !figures)
 		return (
 			<div className="flex flex-col items-start gap-4 rounded-2xl border border-border border-dashed px-5 py-6">
 				<p className="text-pretty text-sm">
-					Import the AIS and the return you filed for {fy} to see what was paid,
-					and whether the two agree.
+					Import the AIS for {fy} to see what's left to pay when you file. Once
+					you have, import the return too and see whether the two agree.
 				</p>
 				<Button type="button" variant="outline" onClick={onImport}>
 					<FileUp className="size-4" /> Import AIS or ITR
@@ -794,6 +906,8 @@ export function PastOverview({
 							`Includes ${fmt(r.interestCharged)} interest for paying late.`}
 					</p>
 				</section>
+			) : filing ? (
+				<Filing fy={fy} today={today} filing={filing} onImport={onImport} />
 			) : (
 				<section className="grid grid-cols-2 gap-4">
 					<Fact label="Interest reported" value={fmt(figures?.interest ?? 0)} />
@@ -801,6 +915,13 @@ export function PastOverview({
 						label="Tax deducted, salary aside"
 						value={fmt(figures?.tds ?? 0)}
 					/>
+					<p className="col-span-2 text-pretty text-muted-foreground text-sm">
+						{!(fy in TAX_YEARS)
+							? `The app has no tax rules for ${fy} yet, so what's left to pay can't be worked out.`
+							: ais && aisReach(fy, ais) === "part"
+								? "This AIS stops before 31 March. Import a newer one to see what's left to pay when you file."
+								: "This AIS has no salary in it, so what's left to pay can't be worked out."}
+					</p>
 				</section>
 			)}
 			<div className="grid gap-3 md:grid-cols-2">
@@ -817,7 +938,9 @@ export function PastOverview({
 				) : (
 					<CardLink
 						title={
-							r ? "Import its AIS to compare" : "Import the return to compare"
+							r
+								? "Import its AIS to compare"
+								: "Filed it? Import the return to compare"
 						}
 						to="Import"
 						onClick={onImport}

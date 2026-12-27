@@ -149,7 +149,13 @@ function TaxPage() {
 					(fy === thisFy ? (
 						<Overview fy={fy} today={today} onGo={go} onImport={openImport} />
 					) : (
-						<PastOverview fy={fy} onGo={go} onImport={openImport} />
+						<PastOverview
+							key={fy}
+							fy={fy}
+							today={today}
+							onGo={go}
+							onImport={openImport}
+						/>
 					))}
 				{tab === "holdings" && (
 					<Holdings
