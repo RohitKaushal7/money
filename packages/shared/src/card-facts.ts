@@ -72,9 +72,10 @@ function feeOf(card: CreditCard, world: CardWorld): CardFacts["fee"] {
 	const amount = linked
 		? Math.round(monthlyAmount(linked, today) * 1200) / 100
 		: (card.annualFee ?? null);
-	const renewsOn =
-		(linked && nextPayment(linked, today)) ??
-		nextAnniversary(card.opened, today);
+	// A dated expense knows when it is next charged, or that it isn't: one that ends first never renews.
+	const renewsOn = linked?.startDate
+		? nextPayment(linked, today)
+		: nextAnniversary(card.opened, today);
 	return {
 		amount,
 		fromPlan: linked !== undefined,

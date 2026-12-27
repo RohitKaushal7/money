@@ -3,8 +3,10 @@ import type { CardFacts, CardReview, CreditCard } from "@money/shared";
 import {
 	type CardApi,
 	type CardForm,
+	comingUp,
 	formOf,
 	groupByBank,
+	isDirty,
 	limitEffectText,
 	openedText,
 	parseOpened,
@@ -137,6 +139,31 @@ describe("reviewText", () => {
 			headline: "Marked to close",
 			details: ["Limit not noted"],
 		});
+	});
+});
+
+describe("comingUp", () => {
+	const dates = { cycleStart: "2026-12-13", nextBill: "2027-01-12" };
+	const fee = {
+		amount: 590,
+		fromPlan: true,
+		renewsOn: "2027-11-14",
+		muted: false,
+	};
+	test("the cycle, and when a paid card renews", () => {
+		expect(comingUp(card({ dates, fee, anniversary: "2027-11-20" }))).toEqual([
+			"This cycle: 13 Dec to 12 Jan",
+			"Fee renews 14 Nov",
+		]);
+	});
+	test("a free card's anniversary", () => {
+		expect(comingUp(card({ anniversary: "2027-11-20" }))).toEqual([
+			"Anniversary 20 Nov",
+		]);
+	});
+	test("nothing known, or closed: nothing", () => {
+		expect(comingUp(card())).toEqual([]);
+		expect(comingUp(card({ dates, fee, closedOn: "2026-12-01" }))).toEqual([]);
 	});
 });
 
@@ -392,6 +419,21 @@ describe("saveCard", () => {
 		const now = form({ name: "Card A", bank: "Bank One", bankLimit: "300000" });
 		await saveCard(api, null, formOf(), now);
 		expect(calls[1]).toEqual(["updateBank", { id: 3, creditLimit: 300000 }]);
+	});
+
+	test("a limit typed before the bank was corrected never replaces a noted one", async () => {
+		const banks = [{ id: "3", name: "Bank One", creditLimit: 300000 }];
+		const now = form({ name: "Card A", bank: "bank one", bankLimit: "500000" });
+		const { api, calls } = fake();
+		expect(await saveCard(api, null, formOf(), now, banks)).toEqual({
+			id: "9",
+		});
+		expect(calls.map(([name]) => name)).toEqual(["addCard"]);
+		const stored = form({ name: "Card A", bank: "Bank One" });
+		expect(isDirty(stored, { ...stored, bankLimit: "500000" }, banks)).toBe(
+			false,
+		);
+		expect(isDirty(stored, { ...stored, bankLimit: "500000" }, [])).toBe(true);
 	});
 
 	test("closing ends the fee in Plan on the same day, only when asked", async () => {

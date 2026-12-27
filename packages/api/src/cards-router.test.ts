@@ -338,6 +338,29 @@ describe("undo", () => {
 		expect((await client.cards.list()).banks[0]?.creditLimit).toBeUndefined();
 	});
 
+	test("an added card Plan now points at isn't undone from under it", async () => {
+		const a = await client.cards.add({ name: "Card A" });
+		const added = (await lastChange())?.id ?? 0;
+		const phone = await client.plan.addRecurring({
+			name: "Phone",
+			amount: 1,
+			paidWith: "Card A",
+		});
+		await expect(client.changes.undo({ id: added })).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: expect.stringContaining("Phone"),
+		});
+		const [still] = await client.plan.recurring();
+		expect(still?.paidWith).toBe("Card A");
+
+		await client.plan.updateRecurring({
+			id: Number(phone.id),
+			paidWith: "UPI",
+		});
+		expect(await client.changes.undo({ id: added })).toEqual({ ok: true });
+		expect(await rowOf(a.id)).toBeUndefined();
+	});
+
 	test("a deleted card whose name is in use again stays deleted, with a reason", async () => {
 		const a = await client.cards.add({ name: "Card A" });
 		await client.cards.remove({ id: Number(a.id) });

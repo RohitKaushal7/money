@@ -172,6 +172,7 @@ function CardRow({
 		dates.nextBill ? `bill ${shortDate(dates.nextBill)}` : null,
 		dates.nextDue ? `due ${shortDate(dates.nextDue)}` : null,
 		!dates.nextBill && !dates.nextDue ? "bill dates not noted" : null,
+		fee.renewsOn ? `renews ${shortDate(fee.renewsOn)}` : null,
 		card.ownLimit !== undefined ? `own limit ${fmt(card.ownLimit)}` : null,
 		paysFor.length > 0
 			? `pays for ${paysFor.length} thing${paysFor.length === 1 ? "" : "s"} in Plan`

@@ -78,6 +78,12 @@ describe("fee", () => {
 			});
 	});
 
+	test("a fee that ends before its next charge doesn't renew", () => {
+		const f = factsOf(linked, { recurring: [exp({ endDate: "2027-05-01" })] });
+		expect(f.fee).toMatchObject({ fromPlan: true, renewsOn: null });
+		expect(f.anniversary).toBe("2027-08-01");
+	});
+
 	test("a free card has an anniversary but nothing to renew", () => {
 		const f = factsOf(card({ annualFee: 0, opened: "2023-08" }));
 		expect(f.fee.amount).toBe(0);

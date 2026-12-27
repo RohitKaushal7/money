@@ -19,10 +19,10 @@ import { istToday } from "@money/shared/notifications";
 import { ORPCError } from "@orpc/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { whyCardStays } from "../card-links";
 import { type CardView, loadCards } from "../cards-view";
 import { protectedProcedure } from "../index";
 import { uniqueFailure } from "../unique";
-import { listRecurring } from "./plan";
 
 /**
  * The owner's credit cards, described in their own words (ADR-0020). The app remembers what they noted and works
@@ -336,22 +336,9 @@ export const cardsRouter = {
 		.input(idInput)
 		.handler(async ({ context, input }) => {
 			const { appDb } = context;
-			const [[card], recurring] = await Promise.all([
-				appDb.select().from(cards).where(eq(cards.id, input.id)),
-				listRecurring(appDb),
-			]);
-			if (!card) return { ok: true };
-			const paid = recurring.filter((e) => e.paidCardId === String(card.id));
-			if (paid.length > 0)
-				throw new ORPCError("CONFLICT", {
-					message: `${card.name} pays for ${paid.map((e) => e.name).join(", ")} in Plan. Change what ${paid.length === 1 ? "it is" : "they are"} paid with first.`,
-				});
-			const fee = recurring.find((e) => e.id === String(card.feeExpenseId));
-			if (fee)
-				throw new ORPCError("CONFLICT", {
-					message: `Its yearly fee is in Plan as ${fee.name}. Unlink the fee from the card first.`,
-				});
-			await appDb.delete(cards).where(eq(cards.id, card.id));
+			const reason = await whyCardStays(appDb, input.id);
+			if (reason) throw new ORPCError("CONFLICT", { message: reason });
+			await appDb.delete(cards).where(eq(cards.id, input.id));
 			return { ok: true };
 		}),
 };

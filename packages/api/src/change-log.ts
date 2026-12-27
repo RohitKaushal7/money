@@ -1,5 +1,6 @@
 import { type AppDb, changeLog } from "@money/db";
 import { and, desc, eq, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { whyCardStays } from "./card-links";
 import { keyedLock } from "./keyed-lock";
 import type { McpEntity } from "./mcp/meta";
 import { uniqueFailure } from "./unique";
@@ -85,7 +86,7 @@ type UndoResult = { ok: true } | { ok: false; reason: string };
  * Refused when the row has moved on since the change (its `updated_at`, or any column, differs from the
  * logged `after`; for a delete, a row with that id exists again), when the change was already undone, when
  * the logged rows don't fit the operation (e.g. an update that matched no row), or when the write wasn't
- * logged as an undoable entity operation.
+ * logged as an undoable entity operation. An added card also stays while something in Plan points at it.
  *
  * The checks read first; the write is then one libSQL batch — one SQLite transaction on the client's own
  * connection, run synchronously, so nothing else can write in between its statements. The batch re-checks
@@ -142,6 +143,9 @@ export async function undoChange(
 		case "insert": {
 			if (!after) return nothing;
 			if (!matchesAfter(current, after)) return stale;
+			const reason =
+				entity === "cards" ? await whyCardStays(appDb, entityId) : null;
+			if (reason) return { ok: false, reason };
 			write = sql`delete from ${table} where id = ${entityId} and updated_at = ${after.updated_at} and changes() = 1`;
 			break;
 		}

@@ -31,8 +31,12 @@ export interface CardFindings {
 	notNoted: CardHit[];
 }
 
-/** Null when `phrase` doesn't match the query's words; otherwise whether the query covers all of it. */
+/**
+ * Null when `phrase` doesn't match the query's words; otherwise whether the query covers all of it. "Everything
+ * else" is a marker, not something one pays for, so "ev" or "electricity" never finds it.
+ */
 function match(phrase: string, query: string[]): { full: boolean } | null {
+	if (phrase === EVERYTHING_ELSE) return null;
 	const words = normalizePhrase(phrase).split(" ");
 	const touched = (w: string) => query.some((q) => w.startsWith(q));
 	const narrower = query.every((q) => words.some((w) => w.startsWith(q)));

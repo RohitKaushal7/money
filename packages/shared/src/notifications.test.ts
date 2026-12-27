@@ -432,7 +432,7 @@ describe("cards", () => {
 				key: "card_fee_due:card:1:2027-01-31",
 				lifecycle: "date",
 				title: "Card A renews in 30 days",
-				detail: "spend 2L",
+				detail: "Fee waiver: spend 2L",
 				amountLabel: "₹590",
 				dueDate: "2027-01-31",
 				url: "/cards?card=1",

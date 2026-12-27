@@ -100,6 +100,23 @@ export function reviewText(
 	};
 }
 
+/** What a card has coming besides its bill: the cycle being spent in, and its renewal or birthday. */
+export function comingUp(card: CardView): string[] {
+	if (card.closedOn) return [];
+	const { cycleStart, nextBill } = card.dates;
+	const { renewsOn } = card.fee;
+	return [
+		cycleStart && nextBill
+			? `This cycle: ${shortDate(cycleStart)} to ${shortDate(nextBill)}`
+			: null,
+		renewsOn
+			? `Fee renews ${shortDate(renewsOn)}`
+			: card.anniversary
+				? `Anniversary ${shortDate(card.anniversary)}`
+				: null,
+	].filter((t) => t !== null);
+}
+
 /** Open cards under their bank, banks by name and cards without one last. */
 export function groupByBank(view: {
 	banks: Bank[];
@@ -304,14 +321,24 @@ export function patchOf(base: CardForm, now: CardForm): CardPatch {
 /** Something to save besides the card itself. */
 const wantsFeeInPlan = (f: CardForm) =>
 	f.addFeeToPlan && f.feeKind === "amount" && Number(f.feeAmount) > 0;
-const wantsBankLimit = (f: CardForm) =>
-	f.limitKind === "shared" && f.bank.trim() !== "" && f.bankLimit !== "";
+/** The noted limit of the bank the form names, if any. */
+export function notedLimit(f: CardForm, banks: Bank[]): number | undefined {
+	const name = f.bank.trim().toLowerCase();
+	return banks.find((b) => b.name.toLowerCase() === name)?.creditLimit;
+}
 
-export function isDirty(base: CardForm, now: CardForm): boolean {
+// Typed while the bank had none. If the bank was then changed to one with a limit, that one stands.
+const wantsBankLimit = (f: CardForm, banks: Bank[]) =>
+	f.limitKind === "shared" &&
+	f.bank.trim() !== "" &&
+	f.bankLimit !== "" &&
+	notedLimit(f, banks) === undefined;
+
+export function isDirty(base: CardForm, now: CardForm, banks: Bank[]): boolean {
 	return (
 		Object.keys(patchOf(base, now)).length > 0 ||
 		wantsFeeInPlan(now) ||
-		wantsBankLimit(now)
+		wantsBankLimit(now, banks)
 	);
 }
 
@@ -350,7 +377,7 @@ export function problemIn(f: CardForm, today: string): string | undefined {
 			"That date hasn't come yet",
 		],
 		[f.limitKind === "own" && !isAmount(f.ownLimit), "Add its own limit"],
-		[wantsBankLimit(f) && !isAmount(f.bankLimit), "That limit isn't a number"],
+		[f.bankLimit !== "" && !isAmount(f.bankLimit), "That limit isn't a number"],
 		[
 			f.closedOn === null || f.closedOn > today,
 			"That closing date isn't right",
@@ -416,9 +443,10 @@ export async function saveCard(
 	id: string | null,
 	base: CardForm,
 	now: CardForm,
+	banks: Bank[] = [],
 ): Promise<SaveResult> {
 	const patch = patchOf(base, now);
-	const addBankLimit = wantsBankLimit(now);
+	const addBankLimit = wantsBankLimit(now, banks);
 	let card: CardView | null = null;
 	if (id === null)
 		card = await api.addCard({ ...patch, name: now.name.trim() });

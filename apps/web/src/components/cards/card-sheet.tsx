@@ -9,7 +9,7 @@ import { Textarea } from "@money/ui/components/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ArmedDelete } from "@/components/armed-delete";
 import { DateInput } from "@/components/date-input";
@@ -30,8 +30,10 @@ import {
 	type CardApi,
 	type CardForm,
 	type CardView,
+	comingUp,
 	formOf,
 	isDirty,
+	notedLimit,
 	problemIn,
 	saveCard,
 	shortDate,
@@ -92,7 +94,7 @@ export function CardSheet({
 	const save = async () => {
 		setPending(true);
 		try {
-			const r = await saveCard(api, id, base, f);
+			const r = await saveCard(api, id, base, f, banks);
 			haptics.saved();
 			if (r.problem && r.base && r.now) {
 				setId(r.id);
@@ -192,9 +194,7 @@ export function CardSheet({
 			/>
 		</Group>
 	);
-	const bankLimit = banks.find(
-		(b) => b.name.toLowerCase() === f.bank.trim().toLowerCase(),
-	)?.creditLimit;
+	const bankLimit = notedLimit(f, banks);
 	const limit = (
 		<Group key="limit" title={adding ? "What's the limit?" : "Limit"}>
 			<div className="p-2">
@@ -249,7 +249,7 @@ export function CardSheet({
 			open={open}
 			label={initial ? initial.name : "New card"}
 			accent={accent}
-			dirty={isDirty(base, f)}
+			dirty={isDirty(base, f, banks)}
 			canSave={problem === undefined}
 			saveLabel={id === null ? "Add card" : "Save"}
 			pending={pending}
@@ -257,15 +257,28 @@ export function CardSheet({
 			onSave={save}
 			onClose={onClose}
 		>
-			<Hero
-				name={f.name}
-				onName={(name) => set({ name })}
-				placeholder={adding ? "What do you call it?" : "Name"}
-				autoFocus={adding}
-				caption={initial && captionOf(initial, banks)}
-			/>
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: only catches Enter from the name */}
+			<div onKeyDown={adding ? finishField : undefined}>
+				<Hero
+					name={f.name}
+					onName={(name) => set({ name })}
+					placeholder={adding ? "What do you call it?" : "Name"}
+					autoFocus={adding}
+					caption={initial && captionOf(initial, banks)}
+				/>
+			</div>
 			{adding ? (
-				[which, why, goodFor, nothingOn, fee, dates, limit, notes]
+				// biome-ignore lint/a11y/noStaticElementInteractions: only catches Enter from the fields inside
+				<div className="flex flex-col gap-4" onKeyDown={finishField}>
+					{which}
+					{why}
+					{goodFor}
+					{nothingOn}
+					{fee}
+					{dates}
+					{limit}
+					{notes}
+				</div>
 			) : (
 				<>
 					<Upcoming card={initial} />
@@ -288,6 +301,16 @@ export function CardSheet({
 			)}
 		</ItemSheet>
 	);
+}
+
+/**
+ * While adding, Enter finishes a field instead of saving: with only a name needed, it would otherwise save the card
+ * and close the sheet before the questions below were even seen.
+ */
+function finishField(e: KeyboardEvent) {
+	if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+	e.preventDefault();
+	e.target.blur();
 }
 
 type SetForm = (change: Partial<CardForm>) => void;
@@ -442,20 +465,26 @@ function NotesGroup({
 }
 
 function Upcoming({ card }: { card: CardView }) {
+	if (card.closedOn) return null;
 	const { nextBill, nextDue, payBy } = card.dates;
-	if (card.closedOn || (!nextBill && !nextDue)) return null;
+	const stats = [
+		{ label: "Next bill", date: nextBill },
+		{ label: "Next due", date: nextDue },
+		{ label: "Spent today, due", date: payBy },
+	].flatMap(({ label, date }) =>
+		date ? [{ label, value: shortDate(date) }] : [],
+	);
+	const more = comingUp(card);
+	if (stats.length === 0 && more.length === 0) return null;
 	return (
-		<Stats
-			items={[
-				...(nextBill
-					? [{ label: "Next bill", value: shortDate(nextBill) }]
-					: []),
-				...(nextDue ? [{ label: "Next due", value: shortDate(nextDue) }] : []),
-				...(payBy
-					? [{ label: "Spent today, due", value: shortDate(payBy) }]
-					: []),
-			]}
-		/>
+		<div className="flex flex-col gap-2">
+			{stats.length > 0 && <Stats items={stats} />}
+			{more.length > 0 && (
+				<p className="text-center text-muted-foreground text-xs">
+					{more.join(" · ")}
+				</p>
+			)}
+		</div>
 	);
 }
 

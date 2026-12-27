@@ -61,6 +61,15 @@ describe("findCards", () => {
 		expect(ids(r.nothing)).toEqual(["G"]);
 	});
 
+	test('a search that only looks like "everything else" is not a pick', () => {
+		const any = card("E", starred("everything else"));
+		for (const q of ["ev", "electricity", "el", "everything else"]) {
+			const r = findCards(q, [any]);
+			expect(ids(r.pick)).toEqual([]);
+			expect(ids(r.fallback)).toEqual(["E"]);
+		}
+	});
+
 	test("a narrower bad line is a caution, not a verdict", () => {
 		const r = findCards("amazon", all);
 		expect(r.nothing).toEqual([]);

@@ -350,7 +350,7 @@ export function computeReminders(
 				key: `card_fee_due:card:${c.id}:${c.fee.renewsOn}`,
 				lifecycle: "date",
 				title: `${c.name} renews ${inDays(renews)}`,
-				detail: c.fee.waiver,
+				detail: c.fee.waiver && `Fee waiver: ${c.fee.waiver}`,
 				amountLabel: formatAmount(c.fee.amount, "INR"),
 				dueDate: c.fee.renewsOn,
 				url,
