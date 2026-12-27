@@ -2,10 +2,11 @@ import { type AppDb, changeLog } from "@money/db";
 import { and, desc, eq, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { keyedLock } from "./keyed-lock";
 import type { McpEntity } from "./mcp/meta";
+import { uniqueFailure } from "./unique";
 
 /**
- * The change log: one row per write to a user's data, with the raw before/after row of the holding or
- * expense it touched so that write can be undone.
+ * The change log: one row per write to a user's data, with the raw before/after row of the holding,
+ * expense, card or bank it touched so that write can be undone.
  *
  * Rows are kept raw — snake_case columns, booleans as 0/1, timestamps as ms — so an undo writes back
  * exactly what was there, `updated_at` included. That also makes undo stack: undoing the newest change
@@ -25,7 +26,7 @@ const ENTITY_TABLES: Record<McpEntity, string> = {
 };
 
 /**
- * One lock per user around every write to a holding or recurring expense that the change log reads rows
+ * One lock per user around every write to a row that the change log reads rows
  * for — logged entity writes (see `logWrites`) and undo — so a change's before/after rows are its own.
  * Separate from the ingest lock (`withUserLock`): it is held only for a few SQLite statements, and nothing
  * holding it ever waits on an ingest.
@@ -78,7 +79,7 @@ function sameRow(a: RawRow, b: RawRow): boolean {
 type UndoResult = { ok: true } | { ok: false; reason: string };
 
 /**
- * Reverse one logged write to a holding or expense, by its stored `operation`: an insert is deleted, an
+ * Reverse one logged write to a row that can be undone, by its stored `operation`: an insert is deleted, an
  * update has its `before` row written back, a delete is re-inserted with its original id and columns.
  *
  * Refused when the row has moved on since the change (its `updated_at`, or any column, differs from the
@@ -184,6 +185,11 @@ export async function undoChange(
 			),
 		]);
 	} catch (e) {
+		if (uniqueFailure(e))
+			return {
+				ok: false,
+				reason: `${label} can't come back: its name is in use again; undo refused`,
+			};
 		if ((e as { statementIndex?: unknown }).statementIndex !== 2) throw e;
 		// Rolled back: either the change was undone, or its row moved on, since the reads above.
 		const [now] = await appDb

@@ -21,13 +21,18 @@ const {
 	walkProcedures,
 } = await import("./meta");
 
-const PLAN_WRITES: Record<string, { entity: string; operation: string }> = {
+const UNDOABLE_WRITES: Record<string, { entity: string; operation: string }> = {
 	"plan.addInvestment": { entity: "investments", operation: "insert" },
 	"plan.updateInvestment": { entity: "investments", operation: "update" },
 	"plan.deleteInvestment": { entity: "investments", operation: "delete" },
 	"plan.addRecurring": { entity: "recurring_expenses", operation: "insert" },
 	"plan.updateRecurring": { entity: "recurring_expenses", operation: "update" },
 	"plan.deleteRecurring": { entity: "recurring_expenses", operation: "delete" },
+	"cards.add": { entity: "cards", operation: "insert" },
+	"cards.update": { entity: "cards", operation: "update" },
+	"cards.remove": { entity: "cards", operation: "delete" },
+	"banks.update": { entity: "banks", operation: "update" },
+	"banks.remove": { entity: "banks", operation: "delete" },
 };
 
 const all = walkProcedures(appRouter);
@@ -50,7 +55,7 @@ describe("MCP descriptions", () => {
 			expect(meta).toBeDefined();
 			expect(meta?.description.length).toBeGreaterThanOrEqual(40);
 			expect(["read", "write"]).toContain(meta?.kind as string);
-			const undoable = PLAN_WRITES[name];
+			const undoable = UNDOABLE_WRITES[name];
 			if (undoable) {
 				expect(meta?.kind).toBe("write");
 				expect(meta?.entity).toBe(undoable.entity as never);

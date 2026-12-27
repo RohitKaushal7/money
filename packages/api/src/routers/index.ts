@@ -5,6 +5,7 @@ import { accountsRouter } from "./accounts";
 import { adminRouter } from "./admin";
 import { analyticsRouter } from "./analytics";
 import { axioRouter } from "./axio";
+import { banksRouter } from "./banks";
 import { cardsRouter } from "./cards";
 import { categoriesRouter } from "./categories";
 import { changesRouter } from "./changes";
@@ -40,6 +41,7 @@ export const appRouter = {
 	admin: adminRouter,
 	lock: lockRouter,
 	analytics: analyticsRouter,
+	banks: banksRouter,
 	cards: cardsRouter,
 	categories: categoriesRouter,
 	rules: rulesRouter,

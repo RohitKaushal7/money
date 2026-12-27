@@ -1,240 +1,357 @@
 import {
 	type AppDb,
-	cardAssignments,
-	cardExtras,
-	cardRewardRules,
-	cardSpendProfile,
+	banks,
+	type ControlDb,
 	cards,
-	settings,
+	recurringExpenses,
 } from "@money/db";
 import {
-	bestCardForCategory,
-	type CardInfo,
-	type RewardRule,
+	CARD_USAGES,
+	CARD_VERDICTS,
+	type CardHit,
+	type CardUse,
+	cleanWords,
+	findCards,
+	isISODate,
+	isPartialDate,
 } from "@money/shared";
-import { eq } from "drizzle-orm";
+import { istToday } from "@money/shared/notifications";
+import { ORPCError } from "@orpc/server";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { type CardView, loadCards } from "../cards-view";
 import { protectedProcedure } from "../index";
+import { uniqueFailure } from "../unique";
+import { listRecurring } from "./plan";
 
 /**
- * The **cards** router (issue 005). Read the portfolio + run the "best card for X" picker; light human
- * writes (spend profile, wallet/status toggles, purpose assignments). Reward TERMS are advisor-maintained
- * via direct DB writes — no CRUD here.
- *
- * Every read and write is scoped to `context.appDb`, i.e. the signed-in user's own store. Cards used to
- * live in the shared control.db behind `adminProcedure`, which meant one card portfolio for the whole
- * install: co-users saw each other's wallet and monthly spend profile, and non-admins got a 403 on the
- * whole tab. Both are gone — a card portfolio is personal, like the plan and the ledger.
+ * The owner's credit cards, described in their own words (ADR-0020). The app remembers what they noted and works
+ * out dates and costs from it; it never ranks cards. Cards are per-user state, in the user's own app.db.
  */
 
-async function loadRules(appDb: AppDb): Promise<RewardRule[]> {
-	const rows = await appDb.select().from(cardRewardRules);
-	return rows.map((r) => ({
-		cardId: r.cardId,
-		category: r.category,
-		isBase: r.isBase,
-		rate: r.rate,
-		rateText: r.rateText,
-		cap: r.cap,
-		capText: r.capText,
-		condition: r.condition,
-		rewardType: r.rewardType,
-		isExclusion: r.isExclusion,
-	}));
+/** Optional text: "" and null both clear it. */
+const text = (max: number) =>
+	z
+		.string()
+		.trim()
+		.max(max)
+		.nullable()
+		.transform((s) => s || null)
+		.optional();
+
+const dayOfMonth = z.number().int().min(1).max(31).nullable().optional();
+const rupees = z.number().nonnegative().nullable().optional();
+
+/** Whether a date, of any precision, has started: "2026" has, once it is 2026. */
+const hasCome = (date: string) => date <= istToday().slice(0, date.length);
+
+const dateField = (valid: (s: string) => boolean, shape: string) =>
+	z
+		.string()
+		.trim()
+		.refine((s) => s === "" || valid(s), `expected ${shape}, or "" to clear it`)
+		.refine((s) => s === "" || hasCome(s), "that date hasn't come yet")
+		.nullable()
+		.transform((s) => s || null)
+		.optional();
+
+/** A part of a line that isn't stored when blank. */
+const detail = (max: number) =>
+	z.string().trim().max(max).nullable().optional();
+
+const useInput = z
+	.object({
+		words: z
+			.array(z.string().max(80))
+			.max(40)
+			.transform(cleanWords)
+			.refine((w) => w.length >= 1 && w.length <= 20, "1 to 20 words a line")
+			.refine((w) => w.every((s) => s.length <= 40), "a word is too long"),
+		kind: z.enum(["good", "bad"]),
+		gets: detail(80),
+		condition: detail(160),
+		starred: z.boolean().optional(),
+	})
+	.refine(
+		(u) => !(u.kind === "bad" && u.starred),
+		"only a good line can be starred",
+	)
+	.transform(
+		({ words, kind, gets, condition, starred }): CardUse => ({
+			words,
+			kind,
+			...(gets && { gets }),
+			...(condition && { condition }),
+			...(starred && { starred }),
+		}),
+	);
+
+// No defaults here: zod applies them to partial edits too, which would blank fields the caller left out.
+const cardInput = z.object({
+	name: z.string().trim().min(1).max(60),
+	bank: text(60),
+	last4: z
+		.string()
+		.trim()
+		.regex(/^(\d{4})?$/, "only the last 4 digits, never the whole number")
+		.nullable()
+		.transform((s) => s || null)
+		.optional(),
+	why: text(300),
+	verdict: z.enum(CARD_VERDICTS).nullable().optional(),
+	usage: z.enum(CARD_USAGES).nullable().optional(),
+	uses: z.array(useInput).max(40).optional(),
+	notes: z
+		.string()
+		.max(20_000)
+		.nullable()
+		.transform((s) => (s?.trim() ? s : null))
+		.optional(),
+	ownLimit: rupees,
+	billDay: dayOfMonth,
+	dueDay: dayOfMonth,
+	opened: dateField(isPartialDate, "YYYY, YYYY-MM or YYYY-MM-DD"),
+	annualFee: rupees,
+	feeWaiver: text(160),
+	feeExpenseId: z.coerce.number().int().positive().nullable().optional(),
+	closedOn: dateField(isISODate, "YYYY-MM-DD"),
+});
+type CardEdit = Partial<z.output<typeof cardInput>>;
+
+const idInput = z.object({ id: z.coerce.number().int().positive() });
+
+const CARD_FIELDS = [
+	"Fields:",
+	"`name` (what the owner calls the card);",
+	"`bank` (the bank's name; made if new, matched in any case);",
+	"`last4` (the last 4 digits only: never send, store or repeat more of a card number);",
+	"`why` (why they have it, a sentence or two, max 300 characters);",
+	"`verdict` (keep | unsure | close);",
+	"`usage` (regular | rare | unused, as the owner says; a card that pays something in Plan counts as used anyway);",
+	'`uses` (the lines that answer "which card do I pay with?", each `{ words, kind, gets, condition, starred }`: `words` are 1–20 short search words such as ["swiggy", "instamart"], `kind` is good or bad (bad = earns nothing there), `gets` what it gives ("10% off"), `condition` the catch ("once a month"), `starred` the owner\'s own pick. The word "everything else" on a good line marks the card to fall back on. The list REPLACES what is stored, so read the card with cards_list first and send back every line to keep. Star a line only when the owner has said it is their pick);',
+	"`notes` (long free text, line breaks kept, also replaced whole; put a date beside terms you write there, since banks change them);",
+	"`ownLimit` (INR, only for a card that doesn't share its bank's limit, such as one backed by an FD);",
+	"`billDay` / `dueDay` (day of the month, 1–31);",
+	"`opened` (YYYY, YYYY-MM or YYYY-MM-DD, as much as is known);",
+	"`annualFee` (INR a year with GST; 0 = free for life; ignored while a fee expense is linked) and `feeWaiver` (in words);",
+	"`feeExpenseId` (the id of the recurring expense in Plan that is this card's fee; only that counts in coverage);",
+	"`closedOn` (YYYY-MM-DD once the card is closed; clearing it reopens the card).",
+	"null clears any field except name and uses.",
+].join(" ");
+
+const nameTaken = (name: string | undefined) =>
+	new ORPCError("CONFLICT", {
+		message: `You already have a card called ${name}.`,
+	});
+
+/** The checks a schema can't make: the name is free, and the fee expense exists and is nobody else's. */
+async function checkCard(
+	appDb: AppDb,
+	input: CardEdit,
+	selfId?: number,
+): Promise<void> {
+	const others = (
+		await appDb
+			.select({
+				id: cards.id,
+				name: cards.name,
+				feeExpenseId: cards.feeExpenseId,
+			})
+			.from(cards)
+	).filter((c) => c.id !== selfId);
+	const wanted = input.name?.toLowerCase();
+	if (others.some((c) => c.name.toLowerCase() === wanted))
+		throw nameTaken(input.name);
+
+	const { feeExpenseId } = input;
+	if (feeExpenseId == null) return;
+	const [expense] = await appDb
+		.select({ id: recurringExpenses.id })
+		.from(recurringExpenses)
+		.where(eq(recurringExpenses.id, feeExpenseId));
+	if (!expense)
+		throw new ORPCError("BAD_REQUEST", {
+			message: `No recurring expense has the id ${feeExpenseId}; see plan_recurring, or add it first.`,
+		});
+	const taken = others.find((c) => c.feeExpenseId === feeExpenseId);
+	if (taken)
+		throw new ORPCError("CONFLICT", {
+			message: `That expense is already ${taken.name}'s fee.`,
+		});
 }
 
-async function gotchasByCard(appDb: AppDb): Promise<Record<number, string[]>> {
-	const rows = await appDb.select().from(cardExtras);
-	const out: Record<number, string[]> = {};
-	for (const r of rows) {
-		const g = r.gotchas;
-		if (Array.isArray(g)) out[r.cardId] = g.map((x) => String(x));
+/**
+ * Write a card, and the bank it names if that is new, in one transaction. Returns the card's id, or null when an
+ * edit matched no card.
+ */
+async function saveCard(
+	appDb: AppDb,
+	input: CardEdit,
+	id?: number,
+): Promise<number | null> {
+	const { bank, ...rest } = input;
+	const values = {
+		...rest,
+		...(bank !== undefined && {
+			bankId:
+				bank === null
+					? null
+					: sql<number>`(select id from banks where lower(name) = lower(${bank}))`,
+		}),
+	};
+	const write =
+		id === undefined
+			? appDb
+					.insert(cards)
+					// The schema requires a name to add a card.
+					.values(values as typeof values & { name: string })
+					.returning({ id: cards.id })
+			: appDb
+					.update(cards)
+					.set({ ...values, updatedAt: new Date() })
+					.where(eq(cards.id, id))
+					.returning({ id: cards.id });
+	try {
+		const rows = bank
+			? (
+					await appDb.batch([
+						appDb.insert(banks).values({ name: bank }).onConflictDoNothing(),
+						write,
+					])
+				)[1]
+			: await write;
+		return rows[0]?.id ?? null;
+	} catch (e) {
+		throw uniqueFailure(e) ? nameTaken(input.name) : e;
 	}
-	return out;
+}
+
+async function viewOf(
+	context: { appDb: AppDb; controlDb: ControlDb },
+	id: number,
+): Promise<CardView> {
+	const { cards: all } = await loadCards(
+		context.appDb,
+		context.controlDb,
+		istToday(),
+	);
+	const card = all.find((c) => c.id === String(id));
+	if (!card) throw new Error(`card ${id} is gone`);
+	return card;
 }
 
 export const cardsRouter = {
-	/** The full portfolio: cards + their rules + extras (dashboard table). */
 	list: protectedProcedure
 		.meta({
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's credit-card portfolio: every card with its reward rules and extras (annual fee details, gotchas and similar notes). Takes no input. Each card has its stored fields (`id`, `name`, `network`, `status`, `active`, `inWallet`, whether it is lifetime-free, etc.), `rules` (per-category reward rate, cap, condition and reward type) and `extras` (or null). Reward terms are maintained outside the app and are read-only here.",
+					"The owner's credit cards, bank by bank, in their own words. Takes no input. Returns `today`; `banks` (`id`, `name`, `creditLimit` in INR shared by the bank's cards, absent = not known); `limits` (`total` INR with a shared limit counted once, `known` of `of` limits noted); `review` (cards worth a look: `reason` closing = marked to close, unused = costs money with no sign of use, renewing = its fee is near; `closeBy` = the last day to ask the bank in time); and `cards`, each with its stored fields (`uses`, `notes`, `verdict`, `usage`, …) plus what follows from them: `dates` (`cycleStart`, `nextBill`, `nextDue`, and `payBy` = when something bought today must be paid), `fee` (`amount` INR a year, null = not known; `renewsOn`), `anniversary`, `paysFor` (expenses in Plan paid with it), `inUse`, `limitEffect` (what closing does to the credit limit), `oldest`, `feeStillRunning` (closed, but its fee in Plan carries on). Absent fields are not noted, which is not the same as none.",
 			},
 		})
-		.handler(async ({ context }) => {
-			const [cardRows, ruleRows, extraRows] = await Promise.all([
-				context.appDb.select().from(cards),
-				context.appDb.select().from(cardRewardRules),
-				context.appDb.select().from(cardExtras),
-			]);
-			const rulesByCard = new Map<number, typeof ruleRows>();
-			for (const r of ruleRows) {
-				const arr = rulesByCard.get(r.cardId) ?? [];
-				arr.push(r);
-				rulesByCard.set(r.cardId, arr);
-			}
-			const extraByCard = new Map(extraRows.map((e) => [e.cardId, e]));
-			return cardRows.map((c) => ({
-				...c,
-				rules: rulesByCard.get(c.id) ?? [],
-				extras: extraByCard.get(c.id) ?? null,
-			}));
-		}),
+		.handler(({ context }) =>
+			loadCards(context.appDb, context.controlDb, istToday()),
+		),
 
-	/** Best card for a category — ranked, with caveats. */
-	pick: protectedProcedure
+	find: protectedProcedure
 		.meta({
 			mcp: {
 				kind: "read",
 				description:
-					"Rank the owner's active cards for spending in one category, best reward first, with caveats. Input: `category` (a spending category name such as dining, fuel or groceries). Returns the ranked cards with the matched reward rule and any gotchas. Read-only.",
+					'Which card to pay with: what the owner has noted about each open card for something they are paying for. Input: `query` (a few words, e.g. "insurance", "swiggy", "flights"). Returns five groups: `pick` (the owner\'s own choice), `good` (also good), `fallback` (their card for everything else, only when nothing above matched), `nothing` (earns nothing on it) and `notNoted` (the owner hasn\'t said; NOT the same as earning nothing). Each entry has `cardId`, `name`, the matching `good` lines, `bad` lines (`full` false = it is about something narrower, only a caution), `payBy` when known, and `closing` when marked to close. The app doesn\'t rank cards; neither should you beyond this.',
 			},
 		})
-		.input(z.object({ category: z.string() }))
+		.input(z.object({ query: z.string().trim().min(1).max(80) }))
 		.handler(async ({ context, input }) => {
-			const [cardRows, rules, gotchas] = await Promise.all([
-				context.appDb.select().from(cards),
-				loadRules(context.appDb),
-				gotchasByCard(context.appDb),
-			]);
-			const infos: CardInfo[] = cardRows
-				.filter((c) => c.active)
-				.map((c) => ({
-					id: c.id,
-					name: c.name,
-					isLtf: c.isLtf,
-					network: c.network,
-					status: c.status,
-				}));
-			return bestCardForCategory(input.category, infos, rules, gotchas);
-		}),
-
-	/** CIBIL / portfolio score from settings. */
-	health: protectedProcedure
-		.meta({
-			mcp: {
-				kind: "read",
-				description:
-					"The owner's credit health numbers kept in settings. Takes no input. Returns `{ cibil, portfolioScore }` (the CIBIL credit score and the card-portfolio score; each null if never set).",
-			},
-		})
-		.handler(async ({ context }) => {
-			const rows = await context.appDb.select().from(settings);
-			const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
+			const view = await loadCards(
+				context.appDb,
+				context.controlDb,
+				istToday(),
+			);
+			const byId = new Map(view.cards.map((c) => [c.id, c]));
+			const named = (hits: CardHit[]) =>
+				hits.map((hit) => {
+					const card = byId.get(hit.cardId);
+					return {
+						...hit,
+						name: card?.name ?? "",
+						payBy: card?.dates.payBy,
+						closing: card?.verdict === "close",
+					};
+				});
+			const r = findCards(input.query, view.cards);
 			return {
-				cibil: get("cibil_score"),
-				portfolioScore: get("portfolio_score"),
+				pick: named(r.pick),
+				good: named(r.good),
+				fallback: named(r.fallback),
+				nothing: named(r.nothing),
+				notNoted: named(r.notNoted),
 			};
 		}),
 
-	spendProfile: protectedProcedure
-		.meta({
-			mcp: {
-				kind: "read",
-				description:
-					"The owner's typical monthly card spend per category, used when planning which card to use. Takes no input. Returns rows of `{ category, monthlyAmount }` with `monthlyAmount` in INR per month.",
-			},
-		})
-		.handler(({ context }) => context.appDb.select().from(cardSpendProfile)),
-	setSpend: protectedProcedure
+	add: protectedProcedure
 		.meta({
 			mcp: {
 				kind: "write",
-				description:
-					"Set the owner's typical monthly card spend for one category, replacing the previous figure for it. Input: `category` (spending category name) and `monthlyAmount` (INR per month, not negative). Returns the full spend profile after the change.",
+				entity: "cards",
+				operation: "insert",
+				description: `Add a credit card the owner holds. Only \`name\` is required. ${CARD_FIELDS} Returns the card as cards_list shows it. Undoable via the change log.`,
 			},
 		})
-		.input(
-			z.object({
-				category: z.string(),
-				monthlyAmount: z.number().nonnegative(),
-			}),
-		)
+		.input(cardInput)
 		.handler(async ({ context, input }) => {
-			await context.appDb
-				.insert(cardSpendProfile)
-				.values(input)
-				.onConflictDoUpdate({
-					target: cardSpendProfile.category,
-					set: { monthlyAmount: input.monthlyAmount },
-				});
-			return context.appDb.select().from(cardSpendProfile);
+			await checkCard(context.appDb, input);
+			const id = await saveCard(context.appDb, input);
+			if (id === null) throw new Error("insert failed");
+			return viewOf(context, id);
 		}),
 
-	assignments: protectedProcedure
-		.meta({
-			mcp: {
-				kind: "read",
-				description:
-					"Which card the owner has assigned to each purpose (e.g. a bill or a spending habit). Takes no input. Returns rows of `{ purpose, cardId, note }`; `cardId` matches `id` in the card list.",
-			},
-		})
-		.handler(({ context }) => context.appDb.select().from(cardAssignments)),
-	setAssignment: protectedProcedure
+	update: protectedProcedure
 		.meta({
 			mcp: {
 				kind: "write",
-				description:
-					'Assign a card to a purpose, replacing any existing assignment for that purpose. Input: `purpose` (free text, e.g. "fuel"), `cardId` (whole number, a card\'s `id` from the card list), optional `note` (omitting it clears any previous note). Returns all assignments after the change.',
+				entity: "cards",
+				operation: "update",
+				description: `Edit one of the owner's credit cards; only the fields given change. Input: \`id\` (whole number, the card's id) plus any of the fields below. ${CARD_FIELDS} Returns the card as cards_list shows it, or null if none has that id. When you close a card and \`feeStillRunning\` comes back true, its fee still counts in Plan: end it with plan_update_recurring (\`endDate\` = the closing date) if the owner agrees. Undoable via the change log.`,
 			},
 		})
-		.input(
-			z.object({
-				purpose: z.string(),
-				cardId: z.number().int(),
-				note: z.string().optional(),
-			}),
-		)
+		.input(cardInput.partial().extend(idInput.shape))
 		.handler(async ({ context, input }) => {
-			await context.appDb
-				.insert(cardAssignments)
-				.values({
-					purpose: input.purpose,
-					cardId: input.cardId,
-					note: input.note ?? null,
-				})
-				.onConflictDoUpdate({
-					target: cardAssignments.purpose,
-					set: { cardId: input.cardId, note: input.note ?? null },
-				});
-			return context.appDb.select().from(cardAssignments);
+			const { id, ...rest } = input;
+			await checkCard(context.appDb, rest, id);
+			const saved = await saveCard(context.appDb, rest, id);
+			return saved === null ? null : viewOf(context, saved);
 		}),
 
-	/** Light per-card human toggles. */
-	setCardFlags: protectedProcedure
+	remove: protectedProcedure
 		.meta({
 			mcp: {
 				kind: "write",
+				entity: "cards",
+				operation: "delete",
 				description:
-					"Change a card's wallet or status flag. Input: `id` (whole number, the card's id), optional `inWallet` (true if the owner physically holds the card), optional `status` (text; \"active\" makes the card active and any other value makes it inactive, excluding it from best-card picks). Omitted fields are unchanged. Returns the updated card, or null if no card has that id.",
+					"Delete a card that was added by mistake. Input: `id` (whole number). A card the owner has closed should keep its record: set `closedOn` with cards_update instead. Refused while a recurring expense is paid with it or is its fee. Undoable via the change log.",
 			},
 		})
-		.input(
-			z.object({
-				id: z.number().int(),
-				inWallet: z.boolean().optional(),
-				status: z.string().optional(),
-			}),
-		)
+		.input(idInput)
 		.handler(async ({ context, input }) => {
-			const set: Record<string, unknown> = {};
-			if (input.inWallet != null) set.inWallet = input.inWallet;
-			if (input.status != null) {
-				set.status = input.status;
-				set.active = input.status === "active";
-			}
-			if (Object.keys(set).length) {
-				await context.appDb
-					.update(cards)
-					.set(set)
-					.where(eq(cards.id, input.id));
-			}
-			const [row] = await context.appDb
-				.select()
-				.from(cards)
-				.where(eq(cards.id, input.id));
-			return row ?? null;
+			const { appDb } = context;
+			const [[card], recurring] = await Promise.all([
+				appDb.select().from(cards).where(eq(cards.id, input.id)),
+				listRecurring(appDb),
+			]);
+			if (!card) return { ok: true };
+			const paid = recurring.filter((e) => e.paidCardId === String(card.id));
+			if (paid.length > 0)
+				throw new ORPCError("CONFLICT", {
+					message: `${card.name} pays for ${paid.map((e) => e.name).join(", ")} in Plan. Change what ${paid.length === 1 ? "it is" : "they are"} paid with first.`,
+				});
+			const fee = recurring.find((e) => e.id === String(card.feeExpenseId));
+			if (fee)
+				throw new ORPCError("CONFLICT", {
+					message: `Its yearly fee is in Plan as ${fee.name}. Unlink the fee from the card first.`,
+				});
+			await appDb.delete(cards).where(eq(cards.id, card.id));
+			return { ok: true };
 		}),
 };

@@ -119,7 +119,8 @@ function usePaidWithSuggestions(): Suggestion[] {
 			seen.add(value.toLowerCase());
 			more.push({ value, hint });
 		};
-		for (const c of cardsQ.data ?? []) if (c.active) add(c.name, "card");
+		for (const c of cardsQ.data?.cards ?? [])
+			if (!c.closedOn) add(c.name, "card");
 		for (const m of PAYMENT_METHODS) add(m, "");
 		return [...used, ...more];
 	}, [recurring.data, cardsQ.data]);

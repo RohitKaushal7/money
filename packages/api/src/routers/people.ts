@@ -9,6 +9,7 @@ import { ORPCError } from "@orpc/server";
 import { asc, count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure } from "../index";
+import { uniqueFailure } from "../unique";
 
 /**
  * People whose name a holding can be in (ADR-0019): labels for tax planning, not users of the app. The full PAN
@@ -96,16 +97,11 @@ async function savingPerson<T>(write: () => Promise<T>): Promise<T> {
 	try {
 		return await write();
 	} catch (e) {
-		for (let cause: unknown = e; cause instanceof Error; cause = cause.cause) {
-			const taken = /UNIQUE constraint failed: people\.(name|pan)/.exec(
-				cause.message,
-			)?.[1];
-			if (taken) {
-				throw new ORPCError("CONFLICT", {
-					message: `Someone with that ${taken === "pan" ? "PAN" : "name"} was just added.`,
-				});
-			}
-		}
+		const taken = /^people\.(name|pan)/.exec(uniqueFailure(e) ?? "")?.[1];
+		if (taken)
+			throw new ORPCError("CONFLICT", {
+				message: `Someone with that ${taken === "pan" ? "PAN" : "name"} was just added.`,
+			});
 		throw e;
 	}
 }
