@@ -38,7 +38,7 @@ export const notificationsRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's open reminders (subscriptions about to charge or end, holdings maturing or with stale values, statement import overdue). Takes no input. Returns `{ enabled, items, newCount }`: `enabled` is whether push notifications are switched on, each item is `{ kind, key, lifecycle, title, detail?, amountLabel?, dueDate? (YYYY-MM-DD), url, isNew }`, and `newCount` the number not yet seen. Read-only.",
+					"The owner's open reminders (subscriptions about to charge or end, holdings maturing or with stale values, statement import overdue, card bills due and card fees coming up). Takes no input. Returns `{ enabled, items, newCount }`: `enabled` is whether push notifications are switched on, each item is `{ kind, key, lifecycle, title, detail?, amountLabel?, dueDate? (YYYY-MM-DD), url, isNew }`, and `newCount` the number not yet seen. Read-only.",
 			},
 		})
 		.handler(async ({ context }) => {

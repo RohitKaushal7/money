@@ -12,11 +12,13 @@ import {
 	istToday,
 	type KindPrefs,
 	type Reminder,
+	type ReminderCard,
 	type ReminderInputs,
 } from "@money/shared/notifications";
 import { eq, inArray, lt } from "drizzle-orm";
 import { analyticsReady, withReader } from "../analytics";
-import { appDbFor } from "../db";
+import { type CardView, loadCards } from "../cards-view";
+import { appDbFor, controlDb } from "../db";
 import { toInvestment } from "../holdings";
 import { listPeople } from "../routers/people";
 import { listRecurring } from "../routers/plan";
@@ -64,17 +66,34 @@ export async function readPrefs(
 	};
 }
 
+/** What a card has to remind about: its bill unless it goes unused, and a fee that is known, dated and not muted. */
+function toReminderCard(c: CardView): ReminderCard {
+	const { amount, renewsOn, muted } = c.fee;
+	return {
+		id: c.id,
+		name: c.name,
+		billDue: c.usage === "unused" && !c.inUse ? undefined : c.dates.nextDue,
+		fee:
+			amount && renewsOn && !muted
+				? { amount, renewsOn, waiver: c.feeWaiver }
+				: undefined,
+	};
+}
+
 export async function gatherInputs(
 	uid: string,
 	today: string,
 ): Promise<ReminderInputs> {
 	const appDb = appDbFor(uid);
-	const [recurring, invRows, valuations, people] = await Promise.all([
-		listRecurring(appDb),
-		appDb.select().from(investments),
-		appDb.select().from(investmentValuationsManual),
-		listPeople(appDb),
-	]);
+	const [recurring, invRows, valuations, people, { cards }] = await Promise.all(
+		[
+			listRecurring(appDb),
+			appDb.select().from(investments),
+			appDb.select().from(investmentValuationsManual),
+			listPeople(appDb),
+			loadCards(appDb, controlDb(), today),
+		],
+	);
 	const nameOf = new Map(people.map((p) => [p.id, p.name]));
 	const newestValued = new Map<string, string>();
 	for (const v of valuations) {
@@ -109,7 +128,13 @@ export async function gatherInputs(
 			);
 		}
 	}
-	return { today, recurring, investments: invs, newestTxnDate };
+	return {
+		today,
+		recurring,
+		investments: invs,
+		newestTxnDate,
+		cards: cards.filter((c) => !c.closedOn).map(toReminderCard),
+	};
 }
 
 /**

@@ -18,6 +18,8 @@ export const NOTIFICATION_KINDS = [
 	"holding_maturing",
 	"holding_value_stale",
 	"statement_import_due",
+	"card_bill_due",
+	"card_fee_due",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -73,6 +75,22 @@ export const KIND_SPECS: Record<NotificationKind, KindSpec> = {
 		label: "Statement import",
 		explain: "The newest imported transaction is getting old.",
 	},
+	card_bill_due: {
+		kind: "card_bill_due",
+		lifecycle: "date",
+		defaultDays: 3,
+		direction: "before",
+		label: "Card bill due",
+		explain: "A card's bill is due soon.",
+	},
+	card_fee_due: {
+		kind: "card_fee_due",
+		lifecycle: "date",
+		defaultDays: 30,
+		direction: "before",
+		label: "Card fee coming up",
+		explain: "A card is about to renew and charge its yearly fee.",
+	},
 };
 
 export type KindPrefs = Partial<
@@ -115,6 +133,14 @@ export interface Reminder {
 	url: string;
 }
 
+/** A card with something to remind about; what isn't set has nothing to say. */
+export interface ReminderCard {
+	id: string;
+	name: string;
+	billDue?: string;
+	fee?: { amount: number; renewsOn: string; waiver?: string };
+}
+
 export interface ReminderInputs {
 	/** IST YYYY-MM-DD */
 	today: string;
@@ -123,6 +149,7 @@ export interface ReminderInputs {
 	investments: (Investment & { lastValuedOn?: string; ownerName?: string })[];
 	/** null = no analytics */
 	newestTxnDate: string | null;
+	cards: ReminderCard[];
 }
 
 const STALE_TYPES = new Set(["equity", "mutual_fund", "gold", "other"]);
@@ -158,6 +185,11 @@ export function formatAmount(amount: number, currency: string): string {
 		// An unparseable currency code must never take a whole reminder run down with it.
 		return `${Math.round(amount)} ${currency}`.trim();
 	}
+}
+
+/** "today", "tomorrow", "in 5 days" */
+function inDays(n: number): string {
+	return n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
 }
 
 function plural(n: number): string {
@@ -292,6 +324,37 @@ export function computeReminders(
 				});
 			}
 		}
+	}
+
+	for (const c of input.cards) {
+		const url = `/cards?card=${c.id}`;
+		const open = (kind: "card_bill_due" | "card_fee_due", date: string) => {
+			const n = daysUntil(date, today);
+			return cfg[kind].enabled && n >= 0 && n <= cfg[kind].days ? n : null;
+		};
+		// The app knows neither what the bill comes to nor whether it is paid, so it says only when.
+		const bill = c.billDue && open("card_bill_due", c.billDue);
+		if (typeof bill === "number")
+			out.push({
+				kind: "card_bill_due",
+				key: `card_bill_due:card:${c.id}:${c.billDue}`,
+				lifecycle: "date",
+				title: `${c.name} bill is due ${inDays(bill)}`,
+				dueDate: c.billDue,
+				url,
+			});
+		const renews = c.fee && open("card_fee_due", c.fee.renewsOn);
+		if (c.fee && typeof renews === "number")
+			out.push({
+				kind: "card_fee_due",
+				key: `card_fee_due:card:${c.id}:${c.fee.renewsOn}`,
+				lifecycle: "date",
+				title: `${c.name} renews ${inDays(renews)}`,
+				detail: c.fee.waiver,
+				amountLabel: formatAmount(c.fee.amount, "INR"),
+				dueDate: c.fee.renewsOn,
+				url,
+			});
 	}
 
 	if (cfg.statement_import_due.enabled && input.newestTxnDate != null) {

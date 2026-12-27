@@ -9,11 +9,12 @@ process.env.BETTER_AUTH_URL = "http://localhost:3000";
 process.env.BETTER_AUTH_SECRET = "test-secret-test-secret-test-secret-0123";
 
 const { provisionUserApp } = await import("@money/db/migrate");
-const { investments, recurringExpenses } = await import("@money/db");
+const { cards, investments, recurringExpenses } = await import("@money/db");
 const { istToday } = await import("@money/shared/notifications");
 const { eq, sql } = await import("drizzle-orm");
 const { appDbFor } = await import("../db");
-const { openReminders, unscheduled } = await import("./engine");
+const { gatherInputs, openReminders, unscheduled } = await import("./engine");
+const { migrateLiveControlDb } = await import("../testing/control-db");
 const { userDuckdbPath } = await import("@money/analytics");
 const { listRecurring } = await import("../routers/plan");
 
@@ -26,6 +27,8 @@ function addDays(iso: string, n: number): string {
 }
 
 beforeAll(async () => {
+	// Card fees are read in INR, at the rates in the control DB.
+	await migrateLiveControlDb();
 	await provisionUserApp(uid);
 });
 
@@ -126,5 +129,85 @@ describe("analytics failures", () => {
 		const kinds = open.map((r) => r.kind);
 		expect(kinds).toContain("subscription_due");
 		expect(kinds).not.toContain("statement_import_due");
+	});
+});
+
+describe("cards", () => {
+	const user = "engine-cards";
+	const today = "2026-12-27";
+	const db = () => appDbFor(user);
+	beforeAll(() => provisionUserApp(user));
+
+	/** What the reminders are told about a card with these fields. */
+	const told = async (values: Partial<typeof cards.$inferInsert>) => {
+		await db().delete(cards);
+		const [row] = await db()
+			.insert(cards)
+			.values({
+				name: "Card A",
+				billDay: 12,
+				dueDay: 1,
+				opened: "2023-01-20",
+				annualFee: 590,
+				feeWaiver: "spend 2L",
+				...values,
+			})
+			.returning();
+		const { cards: seen } = await gatherInputs(user, today);
+		return { id: String(row?.id), seen };
+	};
+
+	test("a bill and a fee, with what they need to say", async () => {
+		const { id, seen } = await told({});
+		expect(seen).toEqual([
+			{
+				id,
+				name: "Card A",
+				billDue: "2027-01-01",
+				fee: { amount: 590, renewsOn: "2027-01-20", waiver: "spend 2L" },
+			},
+		]);
+	});
+
+	test("nothing for a closed card", async () => {
+		expect((await told({ closedOn: "2026-12-01" })).seen).toEqual([]);
+	});
+
+	test("no bill for a card marked unused, unless Plan pays with it", async () => {
+		const { id, seen } = await told({ usage: "unused" });
+		expect(seen[0]?.billDue).toBeUndefined();
+		await db()
+			.insert(recurringExpenses)
+			.values({ name: "Phone", amount: 1, paidCardId: Number(id) });
+		const { cards: again } = await gatherInputs(user, today);
+		expect(again[0]?.billDue).toBe("2027-01-01");
+		await db().delete(recurringExpenses);
+	});
+
+	test("no fee when it is free, unknown or undated", async () => {
+		for (const v of [
+			{ annualFee: 0 },
+			{ annualFee: null },
+			{ opened: "2023" },
+			{ opened: null },
+		])
+			expect((await told(v)).seen[0]?.fee).toBeUndefined();
+	});
+
+	test("no fee when its expense in Plan has reminders off", async () => {
+		const [exp] = await db()
+			.insert(recurringExpenses)
+			.values({
+				name: "Fee",
+				amount: 590,
+				cadence: "yearly",
+				startDate: "2023-01-20",
+				remind: false,
+			})
+			.returning();
+		expect(
+			(await told({ feeExpenseId: exp?.id })).seen[0]?.fee,
+		).toBeUndefined();
+		await db().delete(recurringExpenses);
 	});
 });

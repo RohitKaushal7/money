@@ -10,6 +10,7 @@ process.env.BETTER_AUTH_URL = "http://localhost:3000";
 process.env.BETTER_AUTH_SECRET = "test-secret-test-secret-test-secret-0123";
 
 const { createRouterClient } = await import("@orpc/server");
+const { migrateLiveControlDb } = await import("./testing/control-db");
 const { provisionUserApp } = await import("@money/db/migrate");
 const { investments, recurringExpenses } = await import("@money/db");
 const { istToday } = await import("@money/shared/notifications");
@@ -60,6 +61,8 @@ async function seed(uid: string) {
 }
 
 beforeAll(async () => {
+	// Card fees are read in INR, at the rates in the control DB.
+	await migrateLiveControlDb();
 	await provisionUserApp("notif-a");
 	await provisionUserApp("notif-b");
 	await seed("notif-a");

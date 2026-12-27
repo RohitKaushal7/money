@@ -6,6 +6,7 @@ import {
 	istToday,
 	KIND_SPECS,
 	nextRunAt,
+	type ReminderCard,
 	resolvePrefs,
 } from "./notifications";
 import type { Investment, RecurringExpense } from "./types";
@@ -39,6 +40,7 @@ const run = (
 		recurring?: RecurringExpense[];
 		investments?: (Investment & { lastValuedOn?: string })[];
 		newestTxnDate?: string | null;
+		cards?: ReminderCard[];
 	},
 	prefs = {},
 ) =>
@@ -48,6 +50,7 @@ const run = (
 			recurring: o.recurring ?? [],
 			investments: o.investments ?? [],
 			newestTxnDate: o.newestTxnDate ?? null,
+			cards: o.cards ?? [],
 		},
 		prefs,
 	);
@@ -386,5 +389,77 @@ describe("hasScheduledReminder with only an end date", () => {
 				"2026-12-04",
 			),
 		).toBe(false);
+	});
+});
+
+describe("cards", () => {
+	const card = (o: Partial<ReminderCard> = {}): ReminderCard => ({
+		id: "1",
+		name: "Card A",
+		...o,
+	});
+
+	test("a bill, from three days before it is due", () => {
+		const cards = [card({ billDue: "2027-01-01" })];
+		expect(run("2026-12-29", { cards })).toEqual([
+			{
+				kind: "card_bill_due",
+				key: "card_bill_due:card:1:2027-01-01",
+				lifecycle: "date",
+				title: "Card A bill is due in 3 days",
+				dueDate: "2027-01-01",
+				url: "/cards?card=1",
+			},
+		]);
+		expect(run("2026-12-28", { cards })).toEqual([]);
+		expect(run("2026-12-31", { cards })[0]?.title).toBe(
+			"Card A bill is due tomorrow",
+		);
+		expect(run("2027-01-01", { cards })[0]?.title).toBe(
+			"Card A bill is due today",
+		);
+	});
+
+	test("a yearly fee, from thirty days before it renews", () => {
+		const cards = [
+			card({
+				fee: { amount: 590, renewsOn: "2027-01-31", waiver: "spend 2L" },
+			}),
+		];
+		expect(run("2027-01-01", { cards })).toEqual([
+			{
+				kind: "card_fee_due",
+				key: "card_fee_due:card:1:2027-01-31",
+				lifecycle: "date",
+				title: "Card A renews in 30 days",
+				detail: "spend 2L",
+				amountLabel: "₹590",
+				dueDate: "2027-01-31",
+				url: "/cards?card=1",
+			},
+		]);
+		expect(run("2026-12-31", { cards })).toEqual([]);
+	});
+
+	test("either can be switched off, or given other days", () => {
+		const cards = [
+			card({
+				billDue: "2027-01-01",
+				fee: { amount: 590, renewsOn: "2027-01-01" },
+			}),
+		];
+		const kinds = (prefs: object) =>
+			run("2027-01-01", { cards }, prefs).map((r) => r.kind);
+		expect(kinds({ card_bill_due: { enabled: false } })).toEqual([
+			"card_fee_due",
+		]);
+		expect(kinds({ card_fee_due: { enabled: false } })).toEqual([
+			"card_bill_due",
+		]);
+		expect(
+			run("2026-12-25", { cards }, { card_bill_due: { days: 7 } }).map(
+				(r) => r.kind,
+			),
+		).toContain("card_bill_due");
 	});
 });

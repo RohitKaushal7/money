@@ -1,8 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import {
+	BadgeIndianRupee,
 	CalendarClock,
 	CalendarX,
+	CreditCard,
 	FileUp,
 	Landmark,
 	type LucideIcon,
@@ -22,6 +24,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
 	holding_maturing: Landmark,
 	holding_value_stale: TrendingUp,
 	statement_import_due: FileUp,
+	card_bill_due: CreditCard,
+	card_fee_due: BadgeIndianRupee,
 };
 
 export function NotificationList({ onClose }: { onClose?: () => void }) {
