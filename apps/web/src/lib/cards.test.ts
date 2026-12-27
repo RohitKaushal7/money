@@ -1,6 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { CardFacts, CardReview, CreditCard } from "@money/shared";
-import { groupByBank, limitEffectText, reviewText } from "./cards";
+import {
+	type CardApi,
+	type CardForm,
+	formOf,
+	groupByBank,
+	limitEffectText,
+	openedText,
+	parseOpened,
+	patchOf,
+	problemIn,
+	reviewText,
+	saveCard,
+	suggestWords,
+	takeWord,
+} from "./cards";
 
 const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 const today = "2026-12-27";
@@ -150,4 +164,262 @@ test("groupByBank: banks by name, cards without one last, closed cards left out"
 		["Bank Two", ["a"]],
 		[null, ["b", "f"]],
 	]);
+});
+
+const form = (o: Partial<CardForm> = {}): CardForm => ({ ...formOf(), ...o });
+const row = (o: Partial<CardForm["uses"][number]> = {}) => ({
+	key: "k",
+	words: "fuel",
+	kind: "good" as const,
+	gets: "",
+	condition: "",
+	starred: false,
+	...o,
+});
+
+describe("patchOf", () => {
+	const saved = card({
+		bankId: "1",
+		last4: "1234",
+		notes: "x".repeat(20_001),
+		uses: [
+			{ words: ["swiggy", "instamart"], kind: "good", gets: "10%" },
+			{ words: ["rent"], kind: "bad" },
+		],
+		billDay: 12,
+		opened: "2023-11",
+		annualFee: 0,
+	});
+	const base = formOf(saved, [{ id: "1", name: "Bank One" }]);
+
+	test("an untouched card sends nothing, however long its notes", () => {
+		expect(patchOf(base, base)).toEqual({});
+	});
+
+	test("only what changed is sent, and an emptied field clears it", () => {
+		expect(patchOf(base, { ...base, billDay: "", why: "Free" })).toEqual({
+			billDay: null,
+			why: "Free",
+		});
+		expect(patchOf(base, { ...base, bank: "" })).toEqual({ bank: null });
+	});
+
+	test("lines: words split on commas, blank ones dropped, others kept as they are", () => {
+		const uses = [
+			row({ words: "Swiggy, instamart ,swiggy", gets: "10%", starred: true }),
+			row({ words: " , " }),
+			row({ words: "rent", kind: "bad", starred: true }),
+		];
+		expect(patchOf(base, { ...base, uses }).uses).toEqual([
+			{
+				words: ["swiggy", "instamart"],
+				kind: "good",
+				gets: "10%",
+				starred: true,
+			},
+			{ words: ["rent"], kind: "bad" },
+		]);
+	});
+
+	test("the fee is one of: not noted, free, an amount, or an expense in Plan", () => {
+		const paid = form({ name: "Card A", feeKind: "amount", feeAmount: "590" });
+		expect(patchOf(formOf(), paid)).toEqual({ name: "Card A", annualFee: 590 });
+		const inPlan = formOf(card({ feeExpenseId: "7", annualFee: 590 }));
+		expect(inPlan.feeKind).toBe("plan");
+		expect(patchOf(inPlan, { ...inPlan, feeKind: "free" })).toEqual({
+			annualFee: 0,
+			feeExpenseId: null,
+		});
+		expect(patchOf(inPlan, { ...inPlan, feeKind: "" })).toEqual({
+			annualFee: null,
+			feeExpenseId: null,
+		});
+		expect(
+			patchOf(formOf(), form({ feeKind: "plan", feeExpenseId: "7" })),
+		).toEqual({ feeExpenseId: 7 });
+	});
+
+	test("its own limit goes when it shares the bank's again", () => {
+		const own = formOf(card({ ownLimit: 90000 }));
+		expect(own.limitKind).toBe("own");
+		expect(patchOf(own, { ...own, limitKind: "shared" })).toEqual({
+			ownLimit: null,
+		});
+	});
+});
+
+test("problemIn: the first thing in the way of saving", () => {
+	const problem = (o: Partial<CardForm>) =>
+		problemIn(form({ name: "Card A", ...o }), today);
+	expect(problem({})).toBeUndefined();
+	expect(problem({ name: " " })).toBe("Give it a name");
+	expect(problem({ last4: "12" })).toBe("Last 4 digits, or leave it empty");
+	expect(problem({ billDay: "32" })).toBe("Bill day is 1 to 31");
+	expect(problem({ dueDay: "0" })).toBe("Due day is 1 to 31");
+	expect(problem({ opened: "2999" })).toBe("That date hasn't come yet");
+	expect(problem({ opened: "soon" })).toBe(
+		"When it was opened: a year, a month like 11-2023, or a date",
+	);
+	expect(problem({ feeKind: "amount" })).toBe("Add the yearly fee");
+	expect(problem({ feeKind: "plan" })).toBe("Pick its fee from Plan");
+	expect(problem({ limitKind: "own" })).toBe("Add its own limit");
+	expect(problem({ uses: [row({ words: "x".repeat(41) })] })).toBe(
+		"Keep each word or phrase under 40 letters",
+	);
+	expect(problem({ uses: [row({ words: "", gets: "10%" })] })).toBe(
+		"One of the lines says what you get but not on what",
+	);
+	expect(problem({ closedOn: null })).toBe("That closing date isn't right");
+});
+
+test("opened: typed the way dates are here, kept as much as is known", () => {
+	expect(
+		["2023", "11-2023", "11/2023", "Nov 2023", "14-11-2023"].map(parseOpened),
+	).toEqual(["2023", "2023-11", "2023-11", "2023-11", "2023-11-14"]);
+	expect(
+		["", "2023-11", "13-2023", "soon", "31-02-2023"].map(parseOpened),
+	).toEqual(["", "2023-11", null, null, null]);
+	for (const iso of ["2023", "2023-11", "2023-11-14"])
+		expect(parseOpened(openedText(iso))).toBe(iso);
+});
+
+test("words: suggests for the one being typed, and completes it", () => {
+	const known = ["fuel", "food", "insurance"];
+	expect(suggestWords("swiggy, fo", known)).toEqual(["food"]);
+	expect(suggestWords("fuel, f", known)).toEqual(["food"]);
+	expect(suggestWords("fuel, ", known)).toEqual(["food", "insurance"]);
+	expect(takeWord("swiggy, fo", "food")).toBe("swiggy, food, ");
+	expect(takeWord("", "food")).toBe("food, ");
+});
+
+describe("saveCard", () => {
+	/** Records what is called; the ones named in `fail` throw. */
+	const fake = (...fail: (keyof CardApi)[]) => {
+		const calls: [string, unknown][] = [];
+		const step =
+			<T>(name: keyof CardApi, result: T) =>
+			async (input: unknown): Promise<T> => {
+				calls.push([name, input]);
+				if (fail.includes(name)) throw new Error("offline");
+				return result;
+			};
+		const view = card({ id: "9", bankId: "3" });
+		const api: CardApi = {
+			addCard: step("addCard", view),
+			updateCard: step("updateCard", view),
+			updateBank: step("updateBank", null),
+			addExpense: step("addExpense", { id: "70" }),
+			updateExpense: step("updateExpense", null),
+		};
+		return { api, calls };
+	};
+	const paid = form({
+		name: "Card A",
+		feeKind: "amount",
+		feeAmount: "590",
+		addFeeToPlan: true,
+	});
+
+	test("a new card, its fee added to Plan and linked", async () => {
+		const { api, calls } = fake();
+		expect(await saveCard(api, null, formOf(), paid)).toEqual({ id: "9" });
+		expect(calls).toEqual([
+			["addCard", { name: "Card A", annualFee: 590 }],
+			[
+				"addExpense",
+				{
+					name: "Card A fee",
+					amount: 590,
+					cadence: "yearly",
+					category: "fees_charges",
+					paidWith: "Card A",
+				},
+			],
+			["updateCard", { id: 9, feeExpenseId: 70 }],
+		]);
+	});
+
+	test("the fee failing leaves the card saved, and trying again never adds it twice", async () => {
+		const first = fake("addExpense");
+		const r = await saveCard(first.api, null, formOf(), paid);
+		expect(r.id).toBe("9");
+		expect(r.problem).toBe(
+			"Card saved, but its fee wasn't added to Plan. Try again.",
+		);
+		const again = fake();
+		await saveCard(again.api, r.id, r.base as CardForm, r.now as CardForm);
+		expect(again.calls.map(([name]) => name)).toEqual([
+			"addExpense",
+			"updateCard",
+		]);
+	});
+
+	test("the link failing doesn't add the expense twice", async () => {
+		let n = 0;
+		const { api } = fake();
+		const updateCard = api.updateCard;
+		api.updateCard = (input) => {
+			if (n++ === 0) throw new Error("offline");
+			return updateCard(input);
+		};
+		const r = await saveCard(api, null, formOf(), paid);
+		const again = fake();
+		expect(
+			await saveCard(again.api, r.id, r.base as CardForm, r.now as CardForm),
+		).toEqual({ id: "9" });
+		expect(again.calls).toEqual([["updateCard", { id: 9, feeExpenseId: 70 }]]);
+	});
+
+	test("the card itself failing is an error, with nothing else tried", async () => {
+		const { api, calls } = fake("addCard");
+		await expect(saveCard(api, null, formOf(), paid)).rejects.toThrow(
+			"offline",
+		);
+		expect(calls).toHaveLength(1);
+	});
+
+	test("a card deleted elsewhere meanwhile is an error, not a silent success", async () => {
+		const { api } = fake();
+		api.updateCard = async () => null;
+		const base = formOf(card({ id: "9" }));
+		await expect(
+			saveCard(api, "9", base, { ...base, why: "x" }),
+		).rejects.toThrow("gone");
+	});
+
+	test("a limit typed for a bank without one goes to the bank", async () => {
+		const { api, calls } = fake();
+		const now = form({ name: "Card A", bank: "Bank One", bankLimit: "300000" });
+		await saveCard(api, null, formOf(), now);
+		expect(calls[1]).toEqual(["updateBank", { id: 3, creditLimit: 300000 }]);
+	});
+
+	test("closing ends the fee in Plan on the same day, only when asked", async () => {
+		const open = formOf(
+			card({
+				id: "9",
+				feeExpenseId: "7",
+				fee: { amount: 590, fromPlan: true, renewsOn: null, muted: false },
+			}),
+		);
+		const closing = { ...open, closedOn: today };
+		const asked = fake();
+		await saveCard(asked.api, "9", open, closing);
+		expect(asked.calls).toEqual([
+			["updateCard", { id: 9, closedOn: today }],
+			["updateExpense", { id: 7, endDate: today }],
+		]);
+		const not = fake();
+		await saveCard(not.api, "9", open, { ...closing, endFee: false });
+		expect(not.calls).toHaveLength(1);
+	});
+
+	test("an edit that has nothing to do with closing never ends a fee", async () => {
+		const closed = formOf(
+			card({ id: "9", feeExpenseId: "7", closedOn: today }),
+		);
+		const { api, calls } = fake();
+		await saveCard(api, "9", closed, { ...closed, why: "x" });
+		expect(calls.map(([name]) => name)).toEqual(["updateCard"]);
+	});
 });

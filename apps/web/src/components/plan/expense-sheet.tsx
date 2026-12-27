@@ -18,7 +18,7 @@ import { Button } from "@money/ui/components/button";
 import { Input } from "@money/ui/components/input";
 import { Select } from "@money/ui/components/select";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarClock } from "lucide-react";
+import { CalendarClock, CreditCard } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ArmedDelete } from "@/components/armed-delete";
 import { DateInput } from "@/components/date-input";
@@ -241,6 +241,12 @@ export function ExpenseSheet({
 	const toggle = (k: RowKey) => setOpenRow((o) => (o === k ? null : k));
 
 	const paidWithSuggestions = usePaidWithSuggestions();
+	const paidWithCard = (
+		useQuery(orpc.cards.list.queryOptions()).data?.cards ?? []
+	).some(
+		(c) =>
+			!c.closedOn && c.name.toLowerCase() === s.paidWith.trim().toLowerCase(),
+	);
 	const prefs = useQuery(orpc.notifications.prefs.queryOptions()).data;
 	const reminderDays = prefs?.kinds.subscription_due.days;
 
@@ -458,7 +464,19 @@ export function ExpenseSheet({
 				/>
 				<Row
 					label="Paid with"
-					value={s.paidWith.trim() || undefined}
+					value={
+						s.paidWith.trim() ? (
+							<>
+								{paidWithCard && (
+									<CreditCard
+										className="mr-1.5 inline size-3.5 align-[-0.15em]"
+										aria-label="One of your cards"
+									/>
+								)}
+								{s.paidWith.trim()}
+							</>
+						) : undefined
+					}
 					placeholder="Not set"
 					open={openRow === "paidWith"}
 					onToggle={() => toggle("paidWith")}

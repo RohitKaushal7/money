@@ -10,7 +10,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Monogram } from "@/components/plan/item-sheet";
 import { type CardView, lineText, shortDate } from "@/lib/cards";
 import { useIsDesktop } from "@/lib/media";
-import { CARD_ROW, Facts, Tag } from "./parts";
+import { CARD_ROW, Tag } from "./parts";
 
 /**
  * "What are you paying for?" The answer comes from the owner's own lines, in the browser, as they type. A card
@@ -62,7 +62,7 @@ export function CardSearch({
 					maxLength={80}
 					// On a phone the keyboard would cover the page before it was read.
 					autoFocus={desktop}
-					className="h-12 rounded-xl pr-11 pl-10.5 text-base md:h-11 md:text-base"
+					className="h-12 rounded-xl pr-11 touch:pr-11 pl-10.5 touch:pl-10.5 text-base md:h-11 md:text-base"
 				/>
 				{text && (
 					<button
@@ -269,9 +269,9 @@ function Result({
 						</span>
 					))}
 				</span>
-				{card.dates.payBy && (
+				{hit.good.length > 0 && card.dates.payBy && (
 					<span className="tnum shrink-0 pt-0.5 text-right text-muted-foreground text-xs">
-						<Facts items={[`pay by ${shortDate(card.dates.payBy)}`]} />
+						pay by {shortDate(card.dates.payBy)}
 					</span>
 				)}
 			</button>

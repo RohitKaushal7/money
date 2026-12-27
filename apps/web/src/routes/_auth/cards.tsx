@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useCallback } from "react";
 import { BankList, ClosedCards } from "@/components/cards/bank-list";
+import { CardSheet } from "@/components/cards/card-sheet";
 import { CardSearch } from "@/components/cards/search";
 import { WorthALook } from "@/components/cards/worth-a-look";
 import { useItemSheet } from "@/components/plan/use-item-sheet";
@@ -40,6 +41,7 @@ function CardsPage() {
 	const sheet = useItemSheet(linked, clearLink);
 
 	const data = view.data;
+	const editing = data?.cards.find((c) => c.id === sheet.id);
 	return (
 		<main className="h-full overflow-y-auto">
 			<div className="mx-auto flex max-w-3xl flex-col gap-9 px-4 pt-6 pb-10 max-md:gap-8 sm:px-8 sm:py-14">
@@ -121,6 +123,17 @@ function CardsPage() {
 					</>
 				)}
 			</div>
+			{data && (sheet.id === null || editing) && (
+				<CardSheet
+					key={sheet.key}
+					open={sheet.open}
+					initial={editing}
+					banks={data.banks}
+					cards={data.cards}
+					today={data.today}
+					onClose={sheet.close}
+				/>
+			)}
 		</main>
 	);
 }

@@ -19,7 +19,7 @@ import {
 import { haptics } from "@/lib/haptics";
 
 /**
- * The parts the Plan's holding and expense sheets are built from.
+ * The parts the holding, expense and card sheets are built from.
  *
  * The shape is the iOS Settings / Wallet one: a hero that says what the item is and what it costs, then
  * grouped rows of `label … value ›`. Tapping a row opens its editor *in place*, under the row, one at a time,
@@ -252,23 +252,27 @@ export function Hero({
 	name: string;
 	onName: (v: string) => void;
 	color?: string | null;
-	/** tapping the monogram opens the colour row */
+	/** tapping the monogram opens the colour row; absent = the colour can't be picked */
 	onMonogram?: () => void;
 	placeholder: string;
 	autoFocus?: boolean;
-	figure: ReactNode;
+	figure?: ReactNode;
 	caption?: ReactNode;
 }) {
 	return (
 		<div className="flex flex-col items-center gap-1 text-center">
-			<button
-				type="button"
-				onClick={onMonogram}
-				aria-label="Change colour"
-				className="pressable cursor-pointer rounded-2xl"
-			>
+			{onMonogram ? (
+				<button
+					type="button"
+					onClick={onMonogram}
+					aria-label="Change colour"
+					className="pressable cursor-pointer rounded-2xl"
+				>
+					<Monogram name={name} color={color} size="lg" />
+				</button>
+			) : (
 				<Monogram name={name} color={color} size="lg" />
-			</button>
+			)}
 			<input
 				value={name}
 				onChange={(e) => onName(e.target.value)}
@@ -280,9 +284,11 @@ export function Hero({
 				maxLength={80}
 				className="mt-1.5 w-full rounded-lg bg-transparent px-2 py-0.5 text-center font-display font-medium text-2xl tracking-tight outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-secondary/40 focus:bg-secondary/50"
 			/>
-			<div className="tnum font-display font-medium text-[2rem] leading-tight">
-				{figure}
-			</div>
+			{figure && (
+				<div className="tnum font-display font-medium text-[2rem] leading-tight">
+					{figure}
+				</div>
+			)}
 			{caption && (
 				<p className="text-pretty text-muted-foreground text-sm">{caption}</p>
 			)}
