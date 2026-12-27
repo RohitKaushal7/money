@@ -14,6 +14,7 @@
  * - `runway` — drawdown projection: how long the portfolio lasts if income stops (ADR-0016).
  * - `schedule` — when a recurring expense next takes money, and what it has taken so far.
  * - `payments` — the payment history of a recurring expense, as the owner wrote it down.
+ * - `people` — whose name a holding is in, for tax (ADR-0019).
  * - `spending` — category spend trends vs plan budget (issue 009).
  * - `spending-insights` — the window summarised: typical month, rolling level, partial-month, YoY.
  * - `statements` — the generic CSV importer mapping contract (spec 2026-07-21).
@@ -35,6 +36,7 @@ export * from "./kinds";
 export * from "./money-flow";
 export * from "./networth";
 export * from "./payments";
+export * from "./people";
 export * from "./plan";
 export * from "./reconcile";
 export * from "./runway";

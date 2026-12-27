@@ -1,4 +1,5 @@
 import type { AppDb } from "@money/db";
+import { maskPan } from "@money/shared";
 import { ORPCError, os } from "@orpc/server";
 
 import {
@@ -87,6 +88,17 @@ const requireUnlocked = o.middleware(async ({ context, next }) => {
 	}
 	return next();
 });
+
+/** The input as it goes in the change log, with the PANs in `keys` masked. */
+function redacted(input: unknown, keys: readonly string[] | undefined) {
+	if (!keys || typeof input !== "object" || input === null) return input;
+	const out: Record<string, unknown> = { ...input };
+	for (const key of keys) {
+		const value = out[key];
+		if (typeof value === "string") out[key] = maskPan(value);
+	}
+	return out;
+}
 
 /**
  * Records every successful `kind: "write"` procedure in the user's change log — from the app and from
@@ -189,7 +201,7 @@ const logWrites = os
 					tokenName: context.via?.name ?? null,
 					tokenId: context.via?.tokenId ?? null,
 					procedure: path.join("."),
-					input: input ?? {},
+					input: redacted(input ?? {}, meta.redact),
 					...undo,
 				});
 			} catch (e) {

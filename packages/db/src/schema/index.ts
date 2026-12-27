@@ -12,5 +12,6 @@ export * from "./investments";
 export * from "./ledger";
 export * from "./networth";
 export * from "./notifications";
+export * from "./people";
 export * from "./settings";
 export * from "./tax";

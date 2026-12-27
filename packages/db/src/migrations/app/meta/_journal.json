@@ -127,6 +127,13 @@
       "when": 1798008590216,
       "tag": "0017_colorful_talisman",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798357073617,
+      "tag": "0018_people_and_owners",
+      "breakpoints": true
     }
   ]
 }

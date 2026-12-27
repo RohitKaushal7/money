@@ -14,6 +14,8 @@ export interface McpMeta {
 		description: string;
 		kind: McpKind;
 		name?: string;
+		/** Input keys holding a PAN: the change log stores them masked. */
+		redact?: readonly string[];
 	} & (
 		| { entity?: undefined; operation?: undefined }
 		| { entity: McpEntity; operation: McpOperation }

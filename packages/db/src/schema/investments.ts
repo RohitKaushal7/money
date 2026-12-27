@@ -59,6 +59,14 @@ export const investments = sqliteTable("investments", {
 	/** type-specific extras: {compounding} | {scheme_code,units} | {symbol,qty} | {lots} */
 	terms: text("terms", { mode: "json" }),
 	active: integer("active", { mode: "boolean" }).default(true).notNull(),
+	/** whose name it is in: `people.id`, null = the owner. No foreign key, so an undone delete always restores. */
+	ownerId: integer("owner_id"),
+	/** its income is exempt from tax (PPF, a share of an LLP's profit) */
+	taxFree: integer("tax_free", { mode: "boolean" }).default(false).notNull(),
+	/** false = someone else's money: tracked for their tax, left out of the owner's net worth and coverage */
+	countsInPlan: integer("counts_in_plan", { mode: "boolean" })
+		.default(true)
+		.notNull(),
 	notes: text("notes"),
 	/** picked identity colour, an `ItemColor` key from @money/shared; null = dealt from the name */
 	color: text("color"),
