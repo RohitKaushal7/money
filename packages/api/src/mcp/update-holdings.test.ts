@@ -63,12 +63,12 @@ function row(over: Partial<Row>): Row {
 describe("planHoldingUpdates", () => {
 	const a = row({ name: "Aarav Bonds", platform: "Wint", currentValue: 1000 });
 	const k1 = row({
-		name: "Keertana Finserv",
+		name: "Omega Finserv",
 		platform: "Wint",
 		currentValue: 2000,
 	});
 	const k2 = row({
-		name: "Keertana Finserv",
+		name: "Omega Finserv",
 		platform: "Grip",
 		currentValue: 3000,
 	});
@@ -80,7 +80,7 @@ describe("planHoldingUpdates", () => {
 		const plan = planHoldingUpdates(all, {
 			changes: [
 				{ id: a.id, set: { annualRate: 0.12 } },
-				{ match: { name: "  keertana FINSERV ", platform: "grip " }, set: {} },
+				{ match: { name: "  omega FINSERV ", platform: "grip " }, set: {} },
 			],
 		});
 		expect(plan.errors).toEqual([]);
@@ -93,10 +93,10 @@ describe("planHoldingUpdates", () => {
 
 	test("two holdings with one name are ambiguous unless an id is given", () => {
 		const byName = planHoldingUpdates(all, {
-			changes: [{ match: { name: "Keertana Finserv" }, set: {} }],
+			changes: [{ match: { name: "Omega Finserv" }, set: {} }],
 		});
 		expect(byName.ambiguous).toEqual([
-			{ match: "Keertana Finserv", ids: [k1.id, k2.id] },
+			{ match: "Omega Finserv", ids: [k1.id, k2.id] },
 		]);
 		expect(byName.rows).toEqual([]);
 

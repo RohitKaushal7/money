@@ -34,6 +34,17 @@ docker-compose.yml
 **/*.db
 **/*.db-*
 
+# Private or local-only folders, all gitignored or untracked. publish.sh and deploy.sh build from committed files, so
+# this only matters for a `docker build .` run by hand here.
+/packages/info
+/docs/superpowers
+/.superpowers
+/.claude
+/.agents
+/.codex
+/AGENTS.md
+/tmp
+
 # Test-only code never ships: the tests, the analytics sandbox's stub workers they spawn, and the API's test
 # helpers. Nothing the server runs (apps/server/src, scripts/migrate-db.ts, scripts/ingest.ts) imports any of
 # them, and no build step (bun install, the web's vite build) reads them.
