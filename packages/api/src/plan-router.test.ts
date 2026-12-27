@@ -13,7 +13,7 @@ const { createRouterClient } = await import("@orpc/server");
 const { provisionUserApp } = await import("@money/db/migrate");
 const { appRouter } = await import("./routers/index");
 const { appDbFor, controlDb } = await import("./db");
-const { recurringExpenses } = await import("@money/db");
+const { cards, recurringExpenses } = await import("@money/db");
 const { eq } = await import("drizzle-orm");
 const { migrateLiveControlDb } = await import("./testing/control-db");
 
@@ -427,5 +427,76 @@ describe("recurring payment history", () => {
 		await expect(client.plan.payments({ expenseId: 999999 })).rejects.toThrow(
 			/no recurring expense/,
 		);
+	});
+});
+
+describe("paid with one of the owner's cards", () => {
+	const addCard = async (name: string) => {
+		const [row] = await appDbFor("plan-u")
+			.insert(cards)
+			.values({ name })
+			.returning();
+		return row as NonNullable<typeof row>;
+	};
+	const stored = async (id: string) => {
+		const [row] = await appDbFor("plan-u")
+			.select()
+			.from(recurringExpenses)
+			.where(eq(recurringExpenses.id, Number(id)));
+		return row;
+	};
+
+	test("its name links it, and the link follows a rename and other edits", async () => {
+		const card = await addCard("Card A");
+		const exp = await client.plan.addRecurring({
+			name: "Phone",
+			amount: 500,
+			paidWith: " card a ",
+		});
+		expect(exp).toMatchObject({
+			paidWith: "Card A",
+			paidCardId: String(card.id),
+		});
+		expect(await stored(exp.id)).toMatchObject({
+			paidWith: null,
+			paidCardId: card.id,
+		});
+
+		await appDbFor("plan-u")
+			.update(cards)
+			.set({ name: "Card A Plus" })
+			.where(eq(cards.id, card.id));
+		const priced = await client.plan.updateRecurring({
+			id: Number(exp.id),
+			amount: 600,
+		});
+		expect(priced).toMatchObject({
+			paidWith: "Card A Plus",
+			paidCardId: String(card.id),
+		});
+		const { csv } = await client.export.recurringExpenses();
+		expect(csv).toContain("Card A Plus");
+
+		const cleared = await client.plan.updateRecurring({
+			id: Number(exp.id),
+			paidWith: null,
+		});
+		expect(cleared?.paidWith).toBeUndefined();
+		expect(cleared?.paidCardId).toBeUndefined();
+	});
+
+	test("a card added after the expense counts at once, without touching the expense", async () => {
+		const exp = await client.plan.addRecurring({
+			name: "Broadband",
+			amount: 800,
+			paidWith: "Card Z",
+		});
+		expect(exp.paidCardId).toBeUndefined();
+		const before = await stored(exp.id);
+
+		const card = await addCard("Card Z");
+		const listed = (await client.plan.recurring()).find((e) => e.id === exp.id);
+		expect(listed?.paidCardId).toBe(String(card.id));
+		expect(await stored(exp.id)).toEqual(before);
 	});
 });

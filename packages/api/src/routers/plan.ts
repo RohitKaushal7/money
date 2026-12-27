@@ -21,6 +21,12 @@ import {
 	toInvestment,
 } from "../holdings";
 import { protectedProcedure } from "../index";
+import {
+	type CardName,
+	loadCardNames,
+	readPaidWith,
+	storePaidWith,
+} from "../paid-with";
 import { loadAfterTaxEnabled } from "../tax-profile";
 import { loadHoldingTaxRate } from "../tax-rates";
 import { captureCoverageSnapshot, loadCoverageHistory } from "./coverage";
@@ -47,7 +53,7 @@ export function recurringToInr(
 	};
 }
 
-function toRecurring(r: RecurringRow): RecurringExpense {
+function toRecurring(r: RecurringRow, cards: CardName[]): RecurringExpense {
 	return {
 		id: String(r.id),
 		name: r.name,
@@ -59,7 +65,7 @@ function toRecurring(r: RecurringRow): RecurringExpense {
 		startDate: r.startDate ?? undefined,
 		endDate: r.endDate ?? undefined,
 		source: (r.source as RecurringExpense["source"]) ?? undefined,
-		paidWith: r.paidWith ?? undefined,
+		...readPaidWith(r, cards),
 		remind: r.remind,
 		notes: r.notes ?? undefined,
 		color: r.color ?? undefined,
@@ -70,16 +76,19 @@ async function loadRecurring(
 	appDb: AppDb,
 	id: number,
 ): Promise<RecurringExpense | null> {
-	const [row] = await appDb
-		.select()
-		.from(recurringExpenses)
-		.where(eq(recurringExpenses.id, id));
-	return row ? toRecurring(row) : null;
+	const [[row], cards] = await Promise.all([
+		appDb.select().from(recurringExpenses).where(eq(recurringExpenses.id, id)),
+		loadCardNames(appDb),
+	]);
+	return row ? toRecurring(row, cards) : null;
 }
 
 export async function listRecurring(appDb: AppDb): Promise<RecurringExpense[]> {
-	const rows = await appDb.select().from(recurringExpenses);
-	return rows.map(toRecurring);
+	const [rows, cards] = await Promise.all([
+		appDb.select().from(recurringExpenses),
+		loadCardNames(appDb),
+	]);
+	return rows.map((r) => toRecurring(r, cards));
 }
 
 // ── input schemas ──────────────────────────────────────────────────────────────────────────────────
@@ -220,7 +229,7 @@ const RECURRING_FIELDS = [
 	"`startDate` / `endDate` (a real date as YYYY-MM-DD; an empty string clears it; the expense only counts between them);",
 	"`active` (false stops it counting without deleting it);",
 	"`source` (manual | seeded);",
-	'`paidWith` (what it is paid with, free text as the owner writes it — a card\'s name such as "HDFC Swiggy", or "UPI AutoPay", "Auto-debit"; reuse the exact spelling plan_recurring already shows; empty or null clears it);',
+	'`paidWith` (what it is paid with, free text as the owner writes it, such as "UPI AutoPay" or "Auto-debit"; when it is exactly one of the owner\'s card names it is linked to that card, and `paidCardId` is returned with it, read-only; empty or null clears it);',
 	"`remind` (boolean; false = never send reminders for this expense; default true);",
 	"`notes` (a short line shown under the name, such as the plan or tier, max 120 characters; empty or null clears it);",
 	"`color` (the colour it is shown in: clay | amber | olive | sage | teal | sky | indigo | plum | rose | stone; null clears it back to the colour dealt from the name).",
@@ -341,7 +350,7 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), `paidWith` (what it is paid with, free text: a card's name, \"UPI AutoPay\"…) `remind` (boolean; false = no reminders for this expense; default true), `notes` (a line shown under the name) and `color` (its picked display colour, absent when dealt from the name). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
+					"List every recurring expense in the owner's plan — the committed outflows passive income has to cover — including inactive ones. Takes no input. Each has `id` (string; pass it as a number to the edit and delete tools), `name`, `category`, `amount` (paid each period, in the expense's `currency`, INR unless stated), `cadence` (monthly | quarterly | half_yearly | yearly), `active`, `currency`, `startDate` / `endDate` (YYYY-MM-DD), `source` (manual | seeded), `paidWith` (what it is paid with: a card's name, \"UPI AutoPay\"…), `paidCardId` (that card's id in cards_list, when it is one of the owner's cards), `remind` (boolean; false = no reminders for this expense; default true), `notes` (a line shown under the name) and `color` (its picked display colour, absent when dealt from the name). To compare expenses, divide by the cadence: a quarterly amount is a third of its monthly cost.",
 			},
 		})
 		.handler(({ context }) => listRecurring(context.appDb)),
@@ -422,12 +431,17 @@ export const planRouter = {
 		})
 		.input(newRecurringInput)
 		.handler(async ({ context, input }) => {
+			const cards = await loadCardNames(context.appDb);
 			const [row] = await context.appDb
 				.insert(recurringExpenses)
-				.values(input)
+				.values({
+					...input,
+					...(input.paidWith !== undefined &&
+						storePaidWith(input.paidWith, cards, null)),
+				})
 				.returning();
 			if (!row) throw new Error("insert failed");
-			return toRecurring(row);
+			return toRecurring(row, cards);
 		}),
 	updateRecurring: protectedProcedure
 		.meta({
@@ -441,19 +455,30 @@ export const planRouter = {
 		.input(recurringInput.partial().merge(idInput))
 		.handler(async ({ context, input }) => {
 			const { id, ...rest } = input;
+			const [[currentRow], cards] = await Promise.all([
+				context.appDb
+					.select()
+					.from(recurringExpenses)
+					.where(eq(recurringExpenses.id, id)),
+				loadCardNames(context.appDb),
+			]);
 			const update = context.appDb
 				.update(recurringExpenses)
-				.set(rest)
+				.set({
+					...rest,
+					...(rest.paidWith !== undefined &&
+						storePaidWith(
+							rest.paidWith,
+							cards,
+							currentRow?.paidCardId ?? null,
+						)),
+				})
 				.where(eq(recurringExpenses.id, id))
 				.returning();
 
 			// A new price applies from now on. Payments that fell due since the expense was added and were never
 			// written down are drawn from the schedule at the current price, so before it changes they're stored
 			// at that price; otherwise last year's renewal would silently re-price to this year's.
-			const [currentRow] = await context.appDb
-				.select()
-				.from(recurringExpenses)
-				.where(eq(recurringExpenses.id, id));
 			const repriced =
 				currentRow != null &&
 				((rest.amount !== undefined && rest.amount !== currentRow.amount) ||
@@ -462,7 +487,7 @@ export const planRouter = {
 			const freeze = repriced
 				? await freezeEstimates(
 						context.appDb,
-						toRecurring(currentRow),
+						toRecurring(currentRow, cards),
 						todayISO(),
 						await loadRates(context.controlDb),
 						currentRow.createdAt.toISOString().slice(0, 10),
@@ -471,7 +496,7 @@ export const planRouter = {
 			// One batch, one transaction. The frozen rows carry their amounts already, so order doesn't matter.
 			const [rows] = await context.appDb.batch([update, ...freeze]);
 			const [row] = rows;
-			return row ? toRecurring(row) : null;
+			return row ? toRecurring(row, cards) : null;
 		}),
 	deleteRecurring: protectedProcedure
 		.meta({
