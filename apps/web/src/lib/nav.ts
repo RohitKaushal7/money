@@ -89,7 +89,7 @@ export const DESTINATIONS: Destination[] = [
 		label: "Tax",
 		icon: Receipt,
 		moreGroup: "money",
-		hint: "Old vs new regime for the year",
+		hint: "What's left to pay, and why",
 	},
 	{ to: "/settings", label: "Settings", icon: Settings, moreGroup: "app" },
 	{

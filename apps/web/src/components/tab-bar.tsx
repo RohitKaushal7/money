@@ -15,7 +15,8 @@ export function TabBar<K extends string>({
 	onSelect,
 	className,
 }: {
-	tabs: readonly { key: K; label: string }[];
+	/** `count` = things waiting there; 0 or absent shows nothing */
+	tabs: readonly { key: K; label: string; count?: number }[];
 	active: K;
 	onSelect: (key: K) => void;
 	className?: string;
@@ -42,6 +43,12 @@ export function TabBar<K extends string>({
 					}`}
 				>
 					{t.label}
+					{!!t.count && (
+						<span className="tnum ml-1.5 inline-block rounded-full bg-[var(--uncovered)] px-1.5 font-semibold text-[0.6875rem] text-neutral-950 leading-4">
+							{t.count}
+							<span className="sr-only"> to settle</span>
+						</span>
+					)}
 				</button>
 			))}
 		</div>

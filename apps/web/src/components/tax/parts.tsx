@@ -1,31 +1,10 @@
 import type { ForecastHolding } from "@money/shared";
 import { formatDate } from "@money/shared";
+import { Select } from "@money/ui/components/select";
 import { ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Monogram } from "@/components/plan/item-sheet";
 import { useMoney } from "@/lib/currency";
-
-/** A headline figure over its caption. */
-export function Figure({
-	label,
-	value,
-	strong,
-}: {
-	label: string;
-	value: string;
-	strong?: boolean;
-}) {
-	return (
-		<div className="flex min-w-0 flex-col gap-0.5">
-			<span className="text-muted-foreground text-xs">{label}</span>
-			<span
-				className={`tnum font-display font-medium ${strong ? "text-2xl" : "text-xl max-md:text-lg"}`}
-			>
-				{value}
-			</span>
-		</div>
-	);
-}
 
 /** One holding: what it earns a year on the left, what that costs in tax on the right. Opens its editor. */
 export function HoldingRow({
@@ -108,5 +87,75 @@ export function Block({
 			</div>
 			{children}
 		</div>
+	);
+}
+
+/** Something worth keeping but not worth reading every time. */
+export function Fold({
+	title,
+	open: initial = false,
+	children,
+}: {
+	title: ReactNode;
+	open?: boolean;
+	children: ReactNode;
+}) {
+	const [open, setOpen] = useState(initial);
+	return (
+		<div className="flex flex-col">
+			<button
+				type="button"
+				onClick={() => setOpen((o) => !o)}
+				aria-expanded={open}
+				className="flex min-h-11 cursor-pointer items-center gap-2 text-left text-muted-foreground text-sm hover:text-foreground"
+			>
+				<ChevronRight
+					className={`size-4 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+				/>
+				{title}
+			</button>
+			{open && <ul className="pl-6">{children}</ul>}
+		</div>
+	);
+}
+
+/** Whose this tab is about: segments while they fit, a list when there are many. */
+export function WhoPicker({
+	options,
+	value,
+	onChange,
+}: {
+	options: { key: string; label: string }[];
+	value: string;
+	onChange: (key: string) => void;
+}) {
+	if (options.length < 2) return null;
+	if (options.length > 4)
+		return (
+			<Select
+				value={value}
+				onValueChange={onChange}
+				options={options.map((o) => ({ value: o.key, label: o.label }))}
+				aria-label="Whose"
+				className="h-9 w-auto min-w-40 self-start max-md:h-11 max-md:w-full"
+			/>
+		);
+	return (
+		<fieldset
+			aria-label="Whose"
+			className="flex min-w-0 self-start rounded-full bg-secondary p-1"
+		>
+			{options.map((o) => (
+				<button
+					key={o.key}
+					type="button"
+					aria-pressed={o.key === value}
+					onClick={() => onChange(o.key)}
+					className={`max-w-40 cursor-pointer truncate rounded-full px-4 text-sm transition-colors max-md:min-h-10 md:min-h-8 ${o.key === value ? "bg-card font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+				>
+					{o.label}
+				</button>
+			))}
+		</fieldset>
 	);
 }

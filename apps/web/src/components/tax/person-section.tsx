@@ -10,7 +10,8 @@ import { useMoney } from "@/lib/currency";
 import { clubbingNote, RELATION_LABEL } from "@/lib/people";
 import { roomState } from "@/lib/tax-view";
 import { orpc } from "@/utils/orpc";
-import { Block, HoldingRow } from "./parts";
+import { Meter } from "./bars";
+import { Block, Fold, HoldingRow } from "./parts";
 
 const GIFTS =
 	"https://www.incometaxindia.gov.in/documents/d/guest/faqs-on-gifts-received-by-an-individual-or-huf";
@@ -107,31 +108,17 @@ export function PersonSection({
 								{fmt(p.taxable)} of {fmt(room.limit)}
 							</span>
 						</div>
-						<div
-							role="img"
-							aria-label={`${Math.round(room.filled * 100)}% of the limit used`}
-							className="h-2 overflow-hidden rounded-full bg-secondary"
-						>
-							<div
-								className="h-full rounded-full"
-								style={{
-									width: `${room.filled * 100}%`,
-									background:
-										room.stage === "clear"
-											? "var(--covered)"
-											: "var(--uncovered)",
-								}}
-							/>
-						</div>
-						<p className="max-w-2xl text-muted-foreground text-sm">
+						<Meter
+							used={p.taxable}
+							limit={room.limit}
+							tone={room.stage === "taxed" ? "uncovered" : "covered"}
+						/>
+						<p className="text-sm">
 							{room.stage === "clear"
-								? `Can earn ${fmt(room.left)} more a year with no tax and no TDS, by giving Form 121 to each bank and company that pays them.`
+								? `Room for ${fmt(room.left)} more with no tax and no TDS.`
 								: room.stage === "refund"
-									? `No tax up to ${fmt(room.limit)}, so there's room for ${fmt(room.left)} more. TDS is cut, and comes back through a return.`
-									: `Past ${fmt(room.limit)} a year, so tax is due.`}
-							{room.mustFile
-								? " They have to file a return."
-								: ` Above ${fmt(p.room?.returnAbove ?? 0)} they'd have to file a return.`}
+									? `Room for ${fmt(room.left)} more with no tax, but TDS is cut first.`
+									: `Past ${fmt(room.limit)}, so tax is due.`}
 						</p>
 					</div>
 				)}
@@ -183,7 +170,23 @@ export function PersonSection({
 					</ul>
 				</Block>
 			)}
-			{person && <GiftNote person={person} />}
+			{room && (
+				<Fold title="How this works">
+					<li className="flex max-w-2xl flex-col gap-2 pb-2 text-muted-foreground text-sm">
+						<p>
+							{room.stage === "clear"
+								? "Giving Form 121 to each bank and company that pays them stops the TDS."
+								: room.stage === "refund"
+									? "The TDS comes back when they file a return."
+									: ""}{" "}
+							{room.mustFile
+								? "They have to file a return."
+								: `Above ${fmt(p.room?.returnAbove ?? 0)} a year they'd have to file a return.`}
+						</p>
+						{person && <GiftNote person={person} />}
+					</li>
+				</Fold>
+			)}
 		</div>
 	);
 }
@@ -196,7 +199,7 @@ function GiftNote({ person }: { person: Person }) {
 		person.relation === "sons_wife" ||
 		person.relation === "minor_child";
 	return (
-		<p className="max-w-2xl text-muted-foreground text-xs">
+		<p>
 			{clubbed
 				? clubbingNote(person.relation)
 				: person.relation === "other"

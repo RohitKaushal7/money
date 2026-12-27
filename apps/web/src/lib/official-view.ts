@@ -125,38 +125,12 @@ export function replaces(
 	};
 }
 
-export function tdsDifference(
-	d: ReturnDifferences["tds"][number],
-	fmt: Fmt,
-): string {
-	const gap = fmt(Math.abs(d.claimed - d.reported));
-	if (d.payer === null)
-		return `The return claims ${gap} of TDS from ${d.tan}, which isn't in the AIS.`;
-	const payer = payerTitle(d.payer);
-	if (d.claimed === 0)
-		return `The AIS shows ${gap} of TDS from ${payer} that the return doesn't claim.`;
-	return d.claimed > d.reported
-		? `The return claims ${gap} more TDS from ${payer} than the AIS shows.`
-		: `The AIS shows ${gap} more TDS from ${payer} than the return claims.`;
-}
-
-const KIND = {
-	salary: "Salary",
-	interest: "Interest",
-	dividends: "Dividends",
-} as const;
-
-export function incomeDifference(
-	d: ReturnDifferences["income"][number],
+/** Commission is often filed along with interest; only worth saying when it would about explain the gap. */
+export function commissionExplains(
+	income: ReturnDifferences["income"],
 	commission: number,
-	fmt: Fmt,
-): string {
-	const text = `${KIND[d.kind]}: ${fmt(d.filed)} in the return, ${fmt(d.reported)} in the AIS.`;
-	const gap = d.filed - d.reported;
-	// Commission is often filed along with interest; only worth saying when it would about explain the gap.
-	return d.kind === "interest" &&
-		gap > 0 &&
-		Math.abs(gap - commission) <= gap / 10
-		? `${text} ${fmt(commission)} of commission or other income in the AIS may be counted there.`
-		: text;
+): boolean {
+	const interest = income.find((i) => i.kind === "interest");
+	const gap = interest ? interest.filed - interest.reported : 0;
+	return gap > 0 && Math.abs(gap - commission) <= gap / 10;
 }

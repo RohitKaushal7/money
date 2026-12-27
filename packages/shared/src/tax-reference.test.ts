@@ -46,19 +46,13 @@ describe("tax reference data", () => {
 
 	describe("taxFyChoices — the years the Tax page offers", () => {
 		const ruled = Object.keys(TAX_YEARS).sort();
-		const latest = ruled.at(-1) as string;
 
-		test("a current FY with rules: every ruled year, opening on the current one", () => {
-			expect(taxFyChoices("FY2026-27")).toEqual({
-				fys: ruled,
-				initial: "FY2026-27",
-			});
+		test("a current FY with rules: every ruled year", () => {
+			expect(taxFyChoices("FY2026-27")).toEqual(ruled);
 		});
 
-		test("a current FY without rules yet is still listed, but the page opens on the latest ruled year", () => {
-			const { fys, initial } = taxFyChoices("FY2099-00");
-			expect(fys).toEqual([...ruled, "FY2099-00"]);
-			expect(initial).toBe(latest);
+		test("a current FY without rules yet is still listed, last", () => {
+			expect(taxFyChoices("FY2099-00")).toEqual([...ruled, "FY2099-00"]);
 		});
 	});
 });

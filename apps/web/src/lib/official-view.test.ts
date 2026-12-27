@@ -8,11 +8,10 @@ import {
 	tds,
 } from "@money/shared/testing/tax-files";
 import {
-	incomeDifference,
+	commissionExplains,
 	payerTitle,
 	previewOf,
 	replaces,
-	tdsDifference,
 } from "./official-view";
 
 const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -124,46 +123,15 @@ test("replaces: says what is there already, and when it is the newer one", () =>
 	).toEqual({ text: "Replaces the one you have.", older: false });
 });
 
-test("differences are said without saying who is right", () => {
-	const d = { payer: "ALPHA FINANCE LIMITED", tan: "ABCD01234E" };
-	expect(tdsDifference({ ...d, claimed: 750, reported: 654 }, fmt)).toBe(
-		"The return claims ₹96 more TDS from Alpha Finance than the AIS shows.",
-	);
-	expect(tdsDifference({ ...d, claimed: 0, reported: 30 }, fmt)).toBe(
-		"The AIS shows ₹30 of TDS from Alpha Finance that the return doesn't claim.",
-	);
-	expect(tdsDifference({ ...d, claimed: 10, reported: 30 }, fmt)).toBe(
-		"The AIS shows ₹20 more TDS from Alpha Finance than the return claims.",
-	);
+test("commission is only mentioned when it about explains the interest gap", () => {
+	const gap = [{ kind: "interest" as const, filed: 5700, reported: 5000 }];
+	expect(commissionExplains(gap, 690)).toBe(true);
+	expect(commissionExplains(gap, 20)).toBe(false);
 	expect(
-		tdsDifference(
-			{ payer: null, tan: "GONE01234E", claimed: 9, reported: 0 },
-			fmt,
-		),
-	).toBe(
-		"The return claims ₹9 of TDS from GONE01234E, which isn't in the AIS.",
-	);
+		commissionExplains([{ kind: "interest", filed: 100, reported: 500 }], 400),
+	).toBe(false);
 	expect(
-		incomeDifference(
-			{ kind: "interest", filed: 5700, reported: 5000 },
-			690,
-			fmt,
-		),
-	).toBe(
-		"Interest: ₹5,700 in the return, ₹5,000 in the AIS. ₹690 of commission or other income in the AIS may be counted there.",
-	);
-	expect(
-		incomeDifference(
-			{ kind: "interest", filed: 5700, reported: 5000 },
-			20,
-			fmt,
-		),
-	).toBe("Interest: ₹5,700 in the return, ₹5,000 in the AIS.");
-	expect(
-		incomeDifference(
-			{ kind: "dividends", filed: 100, reported: 500 },
-			690,
-			fmt,
-		),
-	).toBe("Dividends: ₹100 in the return, ₹500 in the AIS.");
+		commissionExplains([{ kind: "dividends", filed: 700, reported: 0 }], 700),
+	).toBe(false);
+	expect(commissionExplains([], 0)).toBe(false);
 });
