@@ -1,9 +1,8 @@
-import { type AppDb, investments, recurringExpenses } from "@money/db";
+import { type AppDb, investments, people, recurringExpenses } from "@money/db";
 import {
 	CADENCES,
 	coverageLadder,
 	INVESTMENT_TYPES,
-	type Investment,
 	ITEM_COLORS,
 	isISODate,
 	netIncomeOfTax,
@@ -12,8 +11,15 @@ import {
 	toInr,
 	wealthSummary,
 } from "@money/shared";
+import { ORPCError } from "@orpc/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import {
+	investmentToInr,
+	listCountedInvestments,
+	listInvestments,
+	toInvestment,
+} from "../holdings";
 import { protectedProcedure } from "../index";
 import { captureCoverageSnapshot, loadCoverageHistory } from "./coverage";
 import { loadRates } from "./currency";
@@ -26,58 +32,7 @@ import { loadAfterTaxEnabled, loadKpiTaxRate } from "./tax";
  * state, not statement actuals.
  */
 
-type InvestmentRow = typeof investments.$inferSelect;
 type RecurringRow = typeof recurringExpenses.$inferSelect;
-
-export function toInvestment(r: InvestmentRow): Investment {
-	return {
-		id: String(r.id),
-		name: r.name,
-		type: r.type as Investment["type"],
-		incomeClass: r.incomeClass as Investment["incomeClass"],
-		valuationSource: r.valuationSource as Investment["valuationSource"],
-		isPassiveIncomeSource: r.isPassiveIncomeSource,
-		active: r.active,
-		platform: r.platform ?? undefined,
-		group: r.group ?? undefined,
-		payout: (r.payout as Investment["payout"]) ?? undefined,
-		principal: r.principal ?? undefined,
-		annualRate: r.annualRate ?? undefined,
-		expectedMonthlyInterest: r.expectedMonthlyInterest ?? undefined,
-		interestCadence:
-			(r.interestCadence as Investment["interestCadence"]) ?? undefined,
-		principalCadence:
-			(r.principalCadence as Investment["principalCadence"]) ?? undefined,
-		startDate: r.startDate ?? undefined,
-		maturityDate: r.maturityDate ?? undefined,
-		actionOnMaturity:
-			(r.actionOnMaturity as Investment["actionOnMaturity"]) ?? undefined,
-		currentValue: r.currentValue ?? undefined,
-		currency: r.currency,
-		status: (r.status as Investment["status"]) ?? undefined,
-		notes: r.notes ?? undefined,
-		color: r.color ?? undefined,
-	};
-}
-
-/** A copy with every monetary field normalised to INR — for the currency-agnostic aggregate compute. */
-export function investmentToInr(inv: Investment, rates: RateMap): Investment {
-	const cur = inv.currency;
-	return {
-		...inv,
-		currency: "INR",
-		principal:
-			inv.principal != null ? toInr(inv.principal, cur, rates) : inv.principal,
-		currentValue:
-			inv.currentValue != null
-				? toInr(inv.currentValue, cur, rates)
-				: inv.currentValue,
-		expectedMonthlyInterest:
-			inv.expectedMonthlyInterest != null
-				? toInr(inv.expectedMonthlyInterest, cur, rates)
-				: inv.expectedMonthlyInterest,
-	};
-}
 
 /** A copy with `amount` normalised to INR. */
 export function recurringToInr(
@@ -119,11 +74,6 @@ async function loadRecurring(
 		.from(recurringExpenses)
 		.where(eq(recurringExpenses.id, id));
 	return row ? toRecurring(row) : null;
-}
-
-export async function listInvestments(appDb: AppDb): Promise<Investment[]> {
-	const rows = await appDb.select().from(investments);
-	return rows.map(toInvestment);
 }
 
 export async function listRecurring(appDb: AppDb): Promise<RecurringExpense[]> {
@@ -177,9 +127,30 @@ const investmentInput = z.object({
 	status: z.enum(["active", "matured", "closed"]).optional(),
 	isPassiveIncomeSource: z.boolean().optional(),
 	active: z.boolean().optional(),
+	// No defaults here: zod applies them to partial edits too, which would hand a holding back to the owner.
+	ownerId: z.coerce.number().int().positive().nullable().optional(),
+	taxFree: z.boolean().optional(),
+	countsInPlan: z.boolean().optional(),
 	notes: notesField,
 	color: colorField,
 });
+
+/** A holding can only be put in the name of someone who is on the list. */
+async function assertPerson(
+	appDb: AppDb,
+	ownerId: number | null | undefined,
+): Promise<void> {
+	if (ownerId == null) return;
+	const [found] = await appDb
+		.select({ id: people.id })
+		.from(people)
+		.where(eq(people.id, ownerId));
+	if (!found) {
+		throw new ORPCError("BAD_REQUEST", {
+			message: `No person has the id ${ownerId}; see people_list, or add them first.`,
+		});
+	}
+}
 
 const recurringInput = z.object({
 	name: z.string().min(1),
@@ -231,6 +202,9 @@ const INVESTMENT_FIELDS = [
 	"`status` (active | matured | closed);",
 	"`isPassiveIncomeSource` (true if its income counts toward covering monthly expenses);",
 	"`active` (false hides it from the plan without deleting it);",
+	"`ownerId` (whose name it is in, as a person's id from people_list; null = the owner's own);",
+	"`taxFree` (true when its income is exempt from tax, e.g. PPF);",
+	"`countsInPlan` (default true; false = it is that other person's own money, kept only to plan their tax and left out of the owner's net worth, wealth and coverage);",
 	"`notes` (a short line shown under the name, max 120 characters; empty or null clears it);",
 	"`color` (the colour it is shown in: clay | amber | olive | sage | teal | sky | indigo | plum | rose | stone; null clears it back to the colour dealt from the name).",
 ].join(" ");
@@ -264,12 +238,12 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's headline KPI: how much of their monthly expenses is covered by passive income, in three nested tiers computed from the plan (holdings and recurring expenses, not bank statements). Takes no input. Returns `expenses` (total monthly recurring expenses, INR) and three tiers `cash`, `fixed`, `total`, each `{ income, ratio }`: `income` is monthly INR and `ratio` is income ÷ expenses (1 = fully covered, null when there are no expenses). `cash` = interest actually deposited to the bank (income holdings with payout cash); `fixed` = every income-class holding's expected return (cash + accruing); `total` = every holding's expected return including growth holdings. Foreign-currency amounts are converted to INR. When the owner's after-tax switch is on, income-holding returns are netted by their marginal tax rate. Side effect: it also saves this month's snapshot for the coverage history.",
+					"The owner's headline KPI: how much of their monthly expenses is covered by passive income, in three nested tiers computed from the plan (holdings and recurring expenses, not bank statements; holdings with countsInPlan false are left out). Takes no input. Returns `expenses` (total monthly recurring expenses, INR) and three tiers `cash`, `fixed`, `total`, each `{ income, ratio }`: `income` is monthly INR and `ratio` is income ÷ expenses (1 = fully covered, null when there are no expenses). `cash` = interest actually deposited to the bank (income holdings with payout cash); `fixed` = every income-class holding's expected return (cash + accruing); `total` = every holding's expected return including growth holdings. Foreign-currency amounts are converted to INR. When the owner's after-tax switch is on, income-holding returns are netted by their marginal tax rate. Side effect: it also saves this month's snapshot for the coverage history.",
 			},
 		})
 		.handler(async ({ context }) => {
 			const [invs, recs, rates, afterTax, taxRate] = await Promise.all([
-				listInvestments(context.appDb),
+				listCountedInvestments(context.appDb),
 				listRecurring(context.appDb),
 				loadRates(context.controlDb),
 				loadAfterTaxEnabled(context.appDb),
@@ -329,12 +303,12 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"Portfolio rollup of the owner's plan in INR: total wealth (sum of each holding's `currentValue`, today's value, not the amount invested), holdings rolled up by `group` (standalone holdings alone), each with value, share of wealth, a value-weighted pre-tax `rate`, expected `monthly` return and its member holdings, sorted by value; `annualReturn` (INR per year); `avgRoi` (portfolio return as a fraction of total value); `requiredRoi` (the return needed to cover all expenses, as a fraction); `monthlyExpenses` (INR); and `maturedValue` (principal sitting in matured holdings awaiting redeployment). Takes no input. Every rate returned is a pre-tax fraction (0.1175 = 11.75%) exactly as the owner entered it; only the rupee return figures are netted by tax when the owner's after-tax switch is on. Foreign-currency holdings are converted to INR.",
+					"Portfolio rollup of the owner's plan in INR: total wealth (sum of each holding's `currentValue`, today's value, not the amount invested; holdings with countsInPlan false are left out), holdings rolled up by `group` (standalone holdings alone), each with value, share of wealth, a value-weighted pre-tax `rate`, expected `monthly` return and its member holdings, sorted by value; `annualReturn` (INR per year); `avgRoi` (portfolio return as a fraction of total value); `requiredRoi` (the return needed to cover all expenses, as a fraction); `monthlyExpenses` (INR); and `maturedValue` (principal sitting in matured holdings awaiting redeployment). Takes no input. Every rate returned is a pre-tax fraction (0.1175 = 11.75%) exactly as the owner entered it; only the rupee return figures are netted by tax when the owner's after-tax switch is on. Foreign-currency holdings are converted to INR.",
 			},
 		})
 		.handler(async ({ context }) => {
 			const [invs, recs, rates, afterTax, taxRate] = await Promise.all([
-				listInvestments(context.appDb),
+				listCountedInvestments(context.appDb),
 				listRecurring(context.appDb),
 				loadRates(context.controlDb),
 				loadAfterTaxEnabled(context.appDb),
@@ -355,7 +329,7 @@ export const planRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"List every holding (investment) in the owner's plan, including inactive and matured ones. Takes no input. Each holding has: `id` (string; pass it as a number to the edit and delete tools), `name`, `type`, `incomeClass` (income | growth), `valuationSource`, `isPassiveIncomeSource`, `active`, `platform`, `group`, `payout` (cash | accrue), `principal` (amount originally invested), `currentValue` (worth today, not the amount invested), `annualRate` (pre-tax fraction, 0.1175 = 11.75%), `expectedMonthlyInterest` (interest expected per month; when set it overrides the rate-based figure, and when absent the app falls back: coverage and wealth use annualRate × (currentValue, or principal if there is no currentValue) ÷ 12; the Reconcile view's expected interest uses principal × annualRate ÷ 12), `interestCadence`, `principalCadence`, `startDate`, `maturityDate` (YYYY-MM-DD), `actionOnMaturity`, `status` (active | matured | closed), `currency`, `notes` (a line shown under the name) and `color` (its picked display colour, absent when dealt from the name); money amounts are in that `currency` (INR unless stated). Absent fields are omitted.",
+					"List every holding (investment) in the owner's plan, including inactive and matured ones. Takes no input. Each holding has: `id` (string; pass it as a number to the edit and delete tools), `name`, `type`, `incomeClass` (income | growth), `valuationSource`, `isPassiveIncomeSource`, `active`, `platform`, `group`, `payout` (cash | accrue), `principal` (amount originally invested), `currentValue` (worth today, not the amount invested), `annualRate` (pre-tax fraction, 0.1175 = 11.75%), `expectedMonthlyInterest` (interest expected per month; when set it overrides the rate-based figure, and when absent the app falls back: coverage and wealth use annualRate × (currentValue, or principal if there is no currentValue) ÷ 12; the Reconcile view's expected interest uses principal × annualRate ÷ 12), `interestCadence`, `principalCadence`, `startDate`, `maturityDate` (YYYY-MM-DD), `actionOnMaturity`, `status` (active | matured | closed), `currency`, `notes` (a line shown under the name) `color` (its picked display colour, absent when dealt from the name), `ownerId` (whose name it is in, a person's id from people_list; absent = the owner's own), `taxFree` (its income is exempt from tax) and `countsInPlan` (false = someone else's own money: it is left out of net worth, wealth and coverage, so never add it to the owner's totals); money amounts are in that `currency` (INR unless stated). Absent fields are omitted.",
 			},
 		})
 		.handler(({ context }) => listInvestments(context.appDb)),
@@ -380,6 +354,7 @@ export const planRouter = {
 		})
 		.input(investmentInput)
 		.handler(async ({ context, input }) => {
+			await assertPerson(context.appDb, input.ownerId);
 			const [row] = await context.appDb
 				.insert(investments)
 				.values(input)
@@ -399,6 +374,7 @@ export const planRouter = {
 		.input(investmentInput.partial().merge(idInput))
 		.handler(async ({ context, input }) => {
 			const { id, ...rest } = input;
+			await assertPerson(context.appDb, rest.ownerId);
 			const [row] = await context.appDb
 				.update(investments)
 				.set(rest)

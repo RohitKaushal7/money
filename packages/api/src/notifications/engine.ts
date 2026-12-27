@@ -17,7 +17,9 @@ import {
 import { eq, inArray, lt } from "drizzle-orm";
 import { analyticsReady, withReader } from "../analytics";
 import { appDbFor } from "../db";
-import { listRecurring, toInvestment } from "../routers/plan";
+import { toInvestment } from "../holdings";
+import { listPeople } from "../routers/people";
+import { listRecurring } from "../routers/plan";
 
 export const KEY_ENABLED = "notifications.enabled";
 export const KEY_PREFS = "notifications.prefs";
@@ -67,11 +69,13 @@ export async function gatherInputs(
 	today: string,
 ): Promise<ReminderInputs> {
 	const appDb = appDbFor(uid);
-	const [recurring, invRows, valuations] = await Promise.all([
+	const [recurring, invRows, valuations, people] = await Promise.all([
 		listRecurring(appDb),
 		appDb.select().from(investments),
 		appDb.select().from(investmentValuationsManual),
+		listPeople(appDb),
 	]);
+	const nameOf = new Map(people.map((p) => [p.id, p.name]));
 	const newestValued = new Map<string, string>();
 	for (const v of valuations) {
 		const id = String(v.investmentId);
@@ -84,6 +88,7 @@ export async function gatherInputs(
 		const val = newestValued.get(inv.id);
 		return {
 			...inv,
+			ownerName: inv.ownerId ? nameOf.get(inv.ownerId) : undefined,
 			lastValuedOn: val && val > touched ? val : touched,
 		};
 	});

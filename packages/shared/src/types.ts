@@ -124,6 +124,12 @@ export interface Investment {
 	/** ISO 4217 code the monetary fields are stored in (default INR); normalised to INR for aggregate math */
 	currency?: string;
 	status?: InvestmentStatus;
+	/** whose name it is in: a `Person` id; absent = the app's owner */
+	ownerId?: string;
+	/** its income is exempt from tax */
+	taxFree?: boolean;
+	/** false = someone else's money, left out of the owner's net worth, wealth and coverage */
+	countsInPlan?: boolean;
 	/** a line under the name ("Max Life Smart Secure Plus"), free text */
 	notes?: string;
 	/** picked identity colour (an `ItemColor` key); absent = dealt from the name */

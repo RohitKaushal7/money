@@ -97,14 +97,17 @@ describe("column specs", () => {
 				maturityDate: "2027-01-01",
 				status: "active",
 				isPassiveIncomeSource: true,
+				owner: "Asha",
+				taxFree: false,
+				countsInPlan: true,
 			},
 		];
 		const lines = toCsv(rows, INVESTMENT_CSV_COLUMNS).split("\r\n");
 		expect(lines[0]).toBe(
-			"name,type,income_class,platform,group,principal,current_value,currency,annual_rate,interest_cadence,payout,start_date,maturity_date,status,is_passive_income_source",
+			"name,type,income_class,platform,group,principal,current_value,currency,annual_rate,interest_cadence,payout,start_date,maturity_date,status,is_passive_income_source,owner,tax_free,counts_in_plan",
 		);
 		expect(lines[1]).toBe(
-			"Wint NCD,ncd,income,Wint,,100000.00,105000.00,INR,0.11,monthly,cash,2025-01-01,2027-01-01,active,true",
+			"Wint NCD,ncd,income,Wint,,100000.00,105000.00,INR,0.11,monthly,cash,2025-01-01,2027-01-01,active,true,Asha,false,true",
 		);
 	});
 });

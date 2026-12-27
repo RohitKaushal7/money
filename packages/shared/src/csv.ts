@@ -83,6 +83,10 @@ export interface InvestmentCsvRow {
 	maturityDate: string | null;
 	status: string;
 	isPassiveIncomeSource: boolean;
+	/** the person whose name it is in; null = the app's owner */
+	owner: string | null;
+	taxFree: boolean;
+	countsInPlan: boolean;
 }
 
 export const INVESTMENT_CSV_COLUMNS: CsvColumn<InvestmentCsvRow>[] = [
@@ -101,6 +105,9 @@ export const INVESTMENT_CSV_COLUMNS: CsvColumn<InvestmentCsvRow>[] = [
 	{ key: "maturityDate", header: "maturity_date" },
 	{ key: "status", header: "status" },
 	{ key: "isPassiveIncomeSource", header: "is_passive_income_source" },
+	{ key: "owner", header: "owner" },
+	{ key: "taxFree", header: "tax_free" },
+	{ key: "countsInPlan", header: "counts_in_plan" },
 ];
 
 // ── Recurring expenses ───────────────────────────────────────────────────────

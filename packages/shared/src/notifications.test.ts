@@ -228,6 +228,25 @@ describe("holding_maturing", () => {
 		);
 		expect(m("2026-11-03")).toHaveLength(0);
 	});
+	test("someone else's holding says whose it is", () => {
+		const theirs = (o: Partial<Investment & { ownerName: string }>) =>
+			run("2026-12-04", {
+				investments: [
+					inv({ ownerId: "3", ownerName: "Asha", ...o } as Partial<Investment>),
+				],
+			});
+		expect(theirs({ maturityDate: "2026-12-09" })[0]?.title).toBe(
+			"Bond A (Asha) matures in 5 days",
+		);
+		expect(theirs({ maturityDate: "2026-11-29" })[0]?.title).toBe(
+			"Bond A (Asha) matured on 29 Nov — update it",
+		);
+	});
+	test("one that isn't in the plan opens on Tax, where it is listed", () => {
+		expect(m("2026-12-11", { countsInPlan: false })[0]?.url).toBe(
+			"/tax?holding=h1",
+		);
+	});
 	test("status and auto_renew", () => {
 		expect(m("2026-11-29", { status: "matured" })).toHaveLength(0);
 		expect(m("2026-11-29", { active: false })).toHaveLength(0);

@@ -1,4 +1,5 @@
 import { toISODate } from "./dates";
+import { isCounted } from "./people";
 import { daysUntil, nextPayment } from "./schedule";
 import type { Investment, RecurringExpense } from "./types";
 
@@ -118,7 +119,8 @@ export interface ReminderInputs {
 	/** IST YYYY-MM-DD */
 	today: string;
 	recurring: RecurringExpense[];
-	investments: (Investment & { lastValuedOn?: string })[];
+	/** `ownerName`: whose name it is in, when that isn't the app's owner */
+	investments: (Investment & { lastValuedOn?: string; ownerName?: string })[];
 	/** null = no analytics */
 	newestTxnDate: string | null;
 }
@@ -234,7 +236,9 @@ export function computeReminders(
 	}
 
 	for (const h of input.investments) {
-		const url = `/plan?holding=${h.id}`;
+		// Plan lists only what counts; the rest is on the Tax page.
+		const url = `/${isCounted(h) ? "plan" : "tax"}?holding=${h.id}`;
+		const name = h.ownerName ? `${h.name} (${h.ownerName})` : h.name;
 		const maturity = toISODate(h.maturityDate);
 
 		if (
@@ -255,8 +259,8 @@ export function computeReminders(
 					lifecycle: "fix",
 					title:
 						n > 0
-							? `${h.name} matures in ${plural(n)}`
-							: `${h.name} matured on ${shortDate(maturity)} — update it`,
+							? `${name} matures in ${plural(n)}`
+							: `${name} matured on ${shortDate(maturity)} — update it`,
 					amountLabel:
 						value != null
 							? formatAmount(value, h.currency || "INR")
@@ -269,6 +273,7 @@ export function computeReminders(
 
 		if (
 			cfg.holding_value_stale.enabled &&
+			isCounted(h) &&
 			h.lastValuedOn &&
 			h.active !== false &&
 			(h.status ?? "active") === "active" &&
@@ -281,7 +286,7 @@ export function computeReminders(
 					kind: "holding_value_stale",
 					key: `holding_value_stale:inv:${h.id}:${h.lastValuedOn}`,
 					lifecycle: "fix",
-					title: `Update ${h.name}'s value`,
+					title: `Update ${name}'s value`,
 					detail: `Last updated ${age} days ago`,
 					url,
 				});

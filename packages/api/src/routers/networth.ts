@@ -11,7 +11,7 @@ import {
 	networthSeries,
 	toInr,
 } from "@money/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { analyticsReady, withReader } from "../analytics";
 import { protectedProcedure } from "../index";
@@ -76,7 +76,8 @@ const roundPaise = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * current_value (normalised to INR) of the live investments, one part per plan group or ungrouped holding,
- * largest first. Matured principal still counts as wealth.
+ * largest first. Matured principal still counts as wealth; money that isn't the owner's (`counts_in_plan` off)
+ * doesn't.
  */
 async function holdingParts(
 	appDb: AppDb,
@@ -91,7 +92,9 @@ async function holdingParts(
 				currency: investments.currency,
 			})
 			.from(investments)
-			.where(eq(investments.active, true)),
+			.where(
+				and(eq(investments.active, true), eq(investments.countsInPlan, true)),
+			),
 		loadRates(controlDb),
 	]);
 	const byName = new Map<string, number>();
@@ -174,7 +177,7 @@ export const networthRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"The owner's net worth right now, computed but not saved. Takes no input. Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR: `value` = `cash` (latest statement balance of each account, as of `cashAsOf`, the date of the newest imported statement row; null when none is imported) + `invested` (the sum of `currentValue` of all active holdings, matured ones included). `breakdown` splits `value` into parts `{ name, kind, value }`: one per holding group or ungrouped holding, plus the bank balance. This is exactly what logging today would save; compare it with the newest point of the net-worth log to see what has changed since.",
+					"The owner's net worth right now, computed but not saved. Takes no input. Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR: `value` = `cash` (latest statement balance of each account, as of `cashAsOf`, the date of the newest imported statement row; null when none is imported) + `invested` (the sum of `currentValue` of all active holdings, matured ones included and those with countsInPlan false left out). `breakdown` splits `value` into parts `{ name, kind, value }`: one per holding group or ungrouped holding, plus the bank balance. This is exactly what logging today would save; compare it with the newest point of the net-worth log to see what has changed since.",
 			},
 		})
 		.handler(({ context }) => netWorthToday(context)),
@@ -185,7 +188,7 @@ export const networthRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					"Compute today's net worth and save it to the net-worth log. Takes no input. Net worth = cash on hand (latest statement balance of each account) + the sum of `currentValue` of all active holdings, converted to INR. Writes a point dated today with source computed, replacing any existing point for today (including one the owner entered by hand). Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR.",
+					"Compute today's net worth and save it to the net-worth log. Takes no input. Net worth = cash on hand (latest statement balance of each account) + the sum of `currentValue` of all active holdings (those with countsInPlan false left out), converted to INR. Writes a point dated today with source computed, replacing any existing point for today (including one the owner entered by hand). Returns `{ asOf, value, cash, cashAsOf, invested, breakdown }` in INR.",
 			},
 		})
 		.handler(async ({ context }) => {

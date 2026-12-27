@@ -6,12 +6,12 @@ import {
 } from "@money/shared";
 import { z } from "zod";
 import { analyticsReady, withReader } from "../analytics";
+import { listOwnInvestments } from "../holdings";
 import { protectedProcedure } from "../index";
-import { listInvestments } from "./plan";
 
 /**
  * The **reconciliation** router (ADR-0014 / issue 008) — the bridge between the two scenes. Reads the Plan
- * (SQLite, via {@link listInvestments}) and the month's actual credits (DuckDB read-only, via `withReader`),
+ * (SQLite, via {@link listOwnInvestments}: only those pay into the owner's bank) and the month's actual credits (DuckDB read-only, via `withReader`),
  * then runs the pure `reconcile` compute. Read-only over both stores: it proposes, never mutates either
  * scene.
  */
@@ -116,14 +116,14 @@ export const reconcileRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"Check, for one month, whether the interest payouts the owner's plan expects actually arrived in the bank statements. Input: optional `month` (YYYY-MM, default the current month). Returns `events` — one per holding (or group of holdings), each with `expectedAmount` and `actualAmount` in INR, `delta` (actual − expected), the matched credits and a `status`: received | partial (short but the month is still running) | differs | pending (nothing yet, month not over) | missed (nothing, month over); `suggestions` — unmatched income-looking credits that may be holdings missing from the plan; and a `summary` with counts and expected/actual totals. Read-only. Needs imported statements; without any, everything shows pending or missed.",
+					"Check, for one month, whether the interest payouts the owner's plan expects (from holdings in the owner's own name) actually arrived in the bank statements. Input: optional `month` (YYYY-MM, default the current month). Returns `events` — one per holding (or group of holdings), each with `expectedAmount` and `actualAmount` in INR, `delta` (actual − expected), the matched credits and a `status`: received | partial (short but the month is still running) | differs | pending (nothing yet, month not over) | missed (nothing, month over); `suggestions` — unmatched income-looking credits that may be holdings missing from the plan; and a `summary` with counts and expected/actual totals. Read-only. Needs imported statements; without any, everything shows pending or missed.",
 			},
 		})
 		.input(monthInput)
 		.handler(async ({ context, input }) => {
 			const today = todayISO();
 			const month = input.month ?? today.slice(0, 7);
-			const investments = await listInvestments(context.appDb);
+			const investments = await listOwnInvestments(context.appDb);
 			// No statement ingested yet → still show the expected side (all pending/missed); no credits, no matches.
 			const raw = analyticsReady(context.uid)
 				? await monthCredits(month, context.uid)
@@ -154,7 +154,7 @@ export const reconcileRouter = {
 			const today = todayISO();
 			const current = today.slice(0, 7);
 			const from = minusMonths(current, input.months - 1);
-			const investments = await listInvestments(context.appDb);
+			const investments = await listOwnInvestments(context.appDb);
 			const raw = analyticsReady(context.uid)
 				? await creditsSince(from, context.uid)
 				: [];

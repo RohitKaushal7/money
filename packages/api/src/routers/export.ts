@@ -18,6 +18,7 @@ import { analyticsReady, withReader } from "../analytics";
 import { protectedProcedure } from "../index";
 import { loadTxnOverlays } from "../load-txn-overlays";
 import { enrichTransactions, type RawTxnRow } from "../transactions";
+import { listPeople } from "./people";
 import { listRecurring } from "./plan";
 
 /** Same filter shape as analytics.transactions, minus pagination. */
@@ -131,11 +132,15 @@ export const exportRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"Export all of the owner's holdings as CSV text. Takes no input. Returns `{ csv, rows }` with columns name, type, incomeClass, platform, group, principal (amount invested), currentValue (today's value), currency, annualRate (fraction, pre-tax: 0.1175 = 11.75%), interestCadence, payout, startDate, maturityDate, status, isPassiveIncomeSource. Amounts are in each row's currency. Read-only.",
+					"Export all of the owner's holdings as CSV text. Takes no input. Returns `{ csv, rows }` with columns name, type, incomeClass, platform, group, principal (amount invested), currentValue (today's value), currency, annualRate (fraction, pre-tax: 0.1175 = 11.75%), interestCadence, payout, startDate, maturityDate, status, isPassiveIncomeSource, owner (the person whose name it is in, blank for the owner's own), taxFree, countsInPlan (false = someone else's own money, not part of the owner's totals). Amounts are in each row's currency. Read-only.",
 			},
 		})
 		.handler(async ({ context }) => {
-			const invs = await context.appDb.select().from(investments);
+			const [invs, people] = await Promise.all([
+				context.appDb.select().from(investments),
+				listPeople(context.appDb),
+			]);
+			const nameOf = new Map(people.map((p) => [Number(p.id), p.name]));
 			const rows: InvestmentCsvRow[] = invs.map((i) => ({
 				name: i.name,
 				type: i.type,
@@ -152,6 +157,12 @@ export const exportRouter = {
 				maturityDate: i.maturityDate,
 				status: i.status,
 				isPassiveIncomeSource: i.isPassiveIncomeSource,
+				owner:
+					i.ownerId == null
+						? null
+						: (nameOf.get(i.ownerId) ?? "Unknown person"),
+				taxFree: i.taxFree,
+				countsInPlan: i.countsInPlan,
 			}));
 			return { csv: toCsv(rows, INVESTMENT_CSV_COLUMNS), rows: rows.length };
 		}),
