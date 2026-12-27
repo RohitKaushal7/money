@@ -40,7 +40,7 @@ function fmt({ y, m, d }: Ymd): string {
 }
 
 /** Days in a month, 1-indexed. Handles February by the proleptic Gregorian leap rule. */
-function daysInMonth(y: number, m: number): number {
+export function daysInMonth(y: number, m: number): number {
 	return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 

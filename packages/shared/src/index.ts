@@ -8,6 +8,7 @@
  * - `categories` — the seed category taxonomy.
  * - `types` — domain & API response types.
  * - `credit-card` — a card as its owner describes it, bank by bank (ADR-0020).
+ * - `card-dates` — when a card's bill comes and is due.
  * - `card-search` — which cards are noted for what is being paid.
  * - `coverage-history` — calendar rules for replaying the KPI month by month.
  * - `plan` — the plan-driven coverage KPI compute (ADR-0011 revised / ADR-0014).
@@ -25,6 +26,7 @@
 
 export * from "./axio";
 export * from "./card-categories";
+export * from "./card-dates";
 export * from "./card-search";
 export * from "./cards";
 export * from "./categories";
