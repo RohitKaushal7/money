@@ -133,24 +133,26 @@ Daily reminder pushes go out at 09:00 IST from the server itself, so they need a
 sleeps through 09:00 sends them late, on its next start. On Fly.io set `min_machines_running = 1` so the machine
 is never scaled to zero.
 
-### Connect Claude Code (optional)
+### Connect an AI tool over MCP (optional)
 
-The app can serve an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp` so Claude Code can read and
-update your data through the app's own rules. In **Settings → Claude**, create a token (choose `read` for
-analysis or `read_write` to let Claude make changes), then run the command shown there, which looks like:
+The app has an [MCP](https://modelcontextprotocol.io) server at `/mcp`, so AI tools can read and update your data
+through the app's own rules. In **Settings → MCP**, create a token (`read` for analysis, `read_write` to allow
+changes). The page shows the setup for Claude Code, Codex and other clients. For Claude Code it looks like:
 
 ```bash
 claude mcp add --transport http money https://your-origin/mcp \
   --header "Authorization: Bearer money_pat_..."
 ```
 
-Claude Code connects from the machine it runs on, so that machine must be able to reach the app at that
-address: a public HTTPS origin behind your reverse proxy works from anywhere, a LAN or VPN address (e.g.
-`http://192.168.1.20:3000`, a Tailscale name) only from inside that network. The command uses the address
-you opened Settings on; if Claude Code should use another, change it in the command.
+Any client that can send that header works. Claude and ChatGPT on the web or phone can't connect yet: they need
+OAuth, which the app doesn't offer. Tokens work only on `/mcp`, not on the app's own API.
 
-The token is shown once and can be revoked at any time. Changes made through Claude are listed, with undo for
-holdings and recurring expenses, in the same tab. See `docs/decisions/0017-claude-mcp-access.md`.
+The machine your tool runs on must be able to reach the app at that address: a public HTTPS origin behind your
+reverse proxy works from anywhere, a LAN or VPN address (e.g. `http://192.168.1.20:3000`, a Tailscale name) only
+from inside that network. The setup uses the address you opened Settings on; change it if the tool needs another.
+
+The token is shown once and can be revoked at any time. Changes made over MCP are listed, with undo for
+holdings and recurring expenses, on the same page. See `docs/decisions/0017-claude-mcp-access.md`.
 
 ### Updating & backups
 

@@ -12,6 +12,7 @@ import {
 	Section,
 	TextInput,
 } from "@/components/settings/section";
+import { TabBar } from "@/components/tab-bar";
 import { useIsAdmin } from "@/lib/admin";
 import { useMoney } from "@/lib/currency";
 import {
@@ -20,11 +21,18 @@ import {
 	formatRate,
 	formatRelativeTime,
 } from "@/lib/format";
+import {
+	MCP_CLIENTS,
+	type McpClient,
+	mcpSetup,
+	mcpUrl,
+} from "@/lib/mcp-connect";
 import { orpc } from "@/utils/orpc";
 
-export function ClaudeTab() {
+export function McpTab() {
 	return (
 		<>
+			<Connect />
 			<Tokens />
 			<RecentChanges />
 		</>
@@ -71,6 +79,77 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 	);
 }
 
+function CodeBlock({ code, copyLabel }: { code: string; copyLabel: string }) {
+	return (
+		<div className="flex flex-col gap-1.5">
+			<pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs">
+				{code}
+			</pre>
+			<div>
+				<CopyButton text={code} label={copyLabel} />
+			</div>
+		</div>
+	);
+}
+
+/** What to run or paste, for the client picked. With no `token` it shows a placeholder to replace. */
+function ClientSetup({ token }: { token: string | null }) {
+	const [client, setClient] = useState<McpClient>("claude-code");
+	const setup = mcpSetup(client, window.location.origin, token);
+	return (
+		<div className="flex flex-col gap-3">
+			<TabBar tabs={MCP_CLIENTS} active={client} onSelect={setClient} />
+			<p className="text-muted-foreground text-sm">{setup.where}</p>
+			<CodeBlock code={setup.code} copyLabel="Copy setup" />
+		</div>
+	);
+}
+
+function Connect() {
+	return (
+		<Section title="Connect">
+			<p className="max-w-lg text-muted-foreground text-sm">
+				This app has an MCP server, so AI tools can answer questions about your
+				money and update your plan for you. It works with any client that can
+				send a token in a header. Claude and ChatGPT on the web or phone can't
+				yet, because they need a sign-in this app doesn't offer.
+			</p>
+			<ol className="flex list-decimal flex-col gap-5 pl-5 text-sm marker:text-muted-foreground">
+				<li>
+					<a
+						href="#mcp-tokens"
+						className="underline underline-offset-4 hover:text-foreground"
+					>
+						Create a token
+					</a>{" "}
+					below. The setup shown with it already has the token filled in.
+				</li>
+				<li>
+					<div className="flex min-w-0 flex-col gap-3">
+						<span>Add the server to your tool.</span>
+						<ClientSetup token={null} />
+					</div>
+				</li>
+				<li>
+					Start a new session and ask something like “What's my net worth?”
+				</li>
+			</ol>
+			<div className="flex flex-col gap-1.5">
+				<span className="text-muted-foreground text-xs uppercase tracking-wider md:text-[0.65rem]">
+					Server address
+				</span>
+				<CodeBlock
+					code={mcpUrl(window.location.origin)}
+					copyLabel="Copy server address"
+				/>
+				<p className="text-muted-foreground text-xs">
+					The machine your tool runs on must be able to open this address.
+				</p>
+			</div>
+		</Section>
+	);
+}
+
 function Tokens() {
 	const qc = useQueryClient();
 	const list = useQuery(orpc.tokens.list.queryOptions());
@@ -105,195 +184,193 @@ function Tokens() {
 
 	const canCreate =
 		name.trim().length > 0 && expires != null && !create.isPending;
-	const command = (token: string) =>
-		`claude mcp add --transport http money ${window.location.origin}/mcp --header "Authorization: Bearer ${token}"`;
 
 	return (
-		<Section title="Tokens">
-			<div className="flex max-w-lg flex-col gap-2 text-muted-foreground text-sm">
-				<p>
-					A token lets Claude Code read your data. With write access it can
-					change anything you can change in the app. Only changes to holdings
-					and recurring expenses can be undone. Make one per tool, and revoke it
-					when you stop using it.
-				</p>
-				{isAdmin && (
+		<div id="mcp-tokens" className="scroll-mt-4">
+			<Section title="Tokens">
+				<div className="flex max-w-lg flex-col gap-2 text-muted-foreground text-sm">
 					<p>
-						You're an admin, so a write token can also change the currencies and
-						exchange rates that every user of this install shares.
+						A token lets one tool in through the MCP server, and works nowhere
+						else. With write access the tool can change anything you can change
+						in the app. Only changes to holdings and recurring expenses can be
+						undone. Make one per tool, and revoke it when you stop using it.
 					</p>
-				)}
-			</div>
-
-			<form
-				className={`flex flex-col gap-3 ${PHONE_FORM}`}
-				onSubmit={(e) => {
-					e.preventDefault();
-					if (!canCreate) return;
-					create.mutate({
-						name: name.trim(),
-						scope,
-						// Valid through the end of the chosen day, in the owner's timezone.
-						expiresAt: expires ? new Date(`${expires}T23:59:59`) : undefined,
-					});
-				}}
-			>
-				<div className="flex flex-wrap items-end gap-3">
-					<Field label="Name">
-						<TextInput
-							value={name}
-							onChange={(e) => setName(e.target.value)}
-							placeholder="Laptop Claude Code"
-							maxLength={80}
-							enterKeyHint="done"
-							className="w-full sm:w-56"
-						/>
-					</Field>
-					<Field label="Expires (optional)">
-						<DateInput
-							value={expires}
-							onChange={setExpires}
-							min={todayISODate()}
-							className="w-40 max-md:w-full"
-							inputClassName="h-auto rounded-md border-border bg-background py-1.5 text-sm md:text-sm max-md:h-11 max-md:rounded-lg max-md:text-base"
-						/>
-					</Field>
+					{isAdmin && (
+						<p>
+							You're an admin, so a write token can also change the currencies
+							and exchange rates that every user of this install shares.
+						</p>
+					)}
 				</div>
-				<fieldset className="flex flex-wrap gap-x-5 gap-y-2 max-md:flex-col max-md:gap-0">
-					<legend className="sr-only">Access</legend>
-					{(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
-						<label
-							key={s}
-							className="flex items-center gap-2 text-sm max-md:min-h-11 max-md:gap-3 max-md:text-base"
-						>
-							<input
-								type="radio"
-								name="token-scope"
-								checked={scope === s}
-								onChange={() => setScope(s)}
-								className="max-md:size-5"
+
+				<form
+					className={`flex flex-col gap-3 ${PHONE_FORM}`}
+					onSubmit={(e) => {
+						e.preventDefault();
+						if (!canCreate) return;
+						create.mutate({
+							name: name.trim(),
+							scope,
+							// Valid through the end of the chosen day, in the owner's timezone.
+							expiresAt: expires ? new Date(`${expires}T23:59:59`) : undefined,
+						});
+					}}
+				>
+					<div className="flex flex-wrap items-end gap-3">
+						<Field label="Name">
+							<TextInput
+								value={name}
+								onChange={(e) => setName(e.target.value)}
+								placeholder="Claude Code on laptop"
+								maxLength={80}
+								enterKeyHint="done"
+								className="w-full sm:w-56"
 							/>
-							{SCOPE_LABEL[s]}
-						</label>
-					))}
-				</fieldset>
-				<div>
-					<Button
-						type="submit"
-						size="sm"
-						className="max-md:min-h-11 max-md:w-full"
-						disabled={!canCreate}
-					>
-						{create.isPending ? "Creating…" : "Create token"}
-					</Button>
-				</div>
-			</form>
-
-			{fresh && (
-				<div className="flex flex-col gap-3 rounded-xl border border-border bg-secondary/40 p-4">
-					<p className="font-medium text-sm">You won't see this token again.</p>
-					<div className="flex flex-col gap-1.5">
-						<span className="text-muted-foreground text-xs uppercase tracking-wider md:text-[0.65rem]">
-							Token
-						</span>
-						<code className="break-all rounded-md border border-border bg-background px-2 py-1.5 text-xs">
-							{fresh}
-						</code>
-						<div>
-							<CopyButton text={fresh} label="Copy token" />
-						</div>
+						</Field>
+						<Field label="Expires (optional)">
+							<DateInput
+								value={expires}
+								onChange={setExpires}
+								min={todayISODate()}
+								className="w-40 max-md:w-full"
+								inputClassName="h-auto rounded-md border-border bg-background py-1.5 text-sm md:text-sm max-md:h-11 max-md:rounded-lg max-md:text-base"
+							/>
+						</Field>
 					</div>
-					<div className="flex flex-col gap-1.5">
-						<span className="text-muted-foreground text-xs uppercase tracking-wider md:text-[0.65rem]">
-							Add it to Claude Code
-						</span>
-						<code className="break-all rounded-md border border-border bg-background px-2 py-1.5 text-xs">
-							{command(fresh)}
-						</code>
-						<div>
-							<CopyButton text={command(fresh)} label="Copy command" />
-						</div>
-					</div>
+					<fieldset className="flex flex-wrap gap-x-5 gap-y-2 max-md:flex-col max-md:gap-0">
+						<legend className="sr-only">Access</legend>
+						{(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
+							<label
+								key={s}
+								className="flex items-center gap-2 text-sm max-md:min-h-11 max-md:gap-3 max-md:text-base"
+							>
+								<input
+									type="radio"
+									name="token-scope"
+									checked={scope === s}
+									onChange={() => setScope(s)}
+									className="max-md:size-5"
+								/>
+								{SCOPE_LABEL[s]}
+							</label>
+						))}
+					</fieldset>
 					<div>
 						<Button
-							type="button"
+							type="submit"
 							size="sm"
-							variant="ghost"
-							className="max-md:min-h-11"
-							onClick={() => {
-								setFresh(null);
-								// The mutation keeps its result too; drop it so the token is gone from memory.
-								create.reset();
-							}}
+							className="max-md:min-h-11 max-md:w-full"
+							disabled={!canCreate}
 						>
-							I've saved it
+							{create.isPending ? "Creating…" : "Create token"}
 						</Button>
 					</div>
-				</div>
-			)}
+				</form>
 
-			{list.data && list.data.length === 0 && (
-				<p className="text-muted-foreground text-sm">No tokens yet.</p>
-			)}
-			{list.data && list.data.length > 0 && (
-				<ul className="flex flex-col divide-y divide-border rounded-xl border border-border max-md:overflow-hidden max-md:rounded-2xl max-md:bg-card">
-					{list.data.map((t) => {
-						const revoked = t.revokedAt != null;
-						const expiresMs = asMs(t.expiresAt);
-						const expired = expiresMs != null && expiresMs < Date.now();
-						return (
-							<li
-								key={t.id}
-								className={`flex items-start justify-between gap-3 px-4 py-3 ${revoked ? "opacity-50" : ""}`}
+				{fresh && (
+					<div className="flex flex-col gap-3 rounded-xl border border-border bg-secondary/40 p-4">
+						<p className="font-medium text-sm">
+							You won't see this token again.
+						</p>
+						<div className="flex flex-col gap-1.5">
+							<span className="text-muted-foreground text-xs uppercase tracking-wider md:text-[0.65rem]">
+								Token
+							</span>
+							<code className="break-all rounded-md border border-border bg-background px-2 py-1.5 text-xs">
+								{fresh}
+							</code>
+							<div>
+								<CopyButton text={fresh} label="Copy token" />
+							</div>
+						</div>
+						<div className="flex flex-col gap-1.5">
+							<span className="text-muted-foreground text-xs uppercase tracking-wider md:text-[0.65rem]">
+								Connect your tool
+							</span>
+							<ClientSetup token={fresh} />
+						</div>
+						<div>
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								className="max-md:min-h-11"
+								onClick={() => {
+									setFresh(null);
+									// The mutation keeps its result too; drop it so the token is gone from memory.
+									create.reset();
+								}}
 							>
-								<div className="flex min-w-0 flex-col gap-0.5">
-									<div className="flex flex-wrap items-center gap-x-2">
-										<span className="break-words font-medium text-sm">
-											{t.name}
-										</span>
-										<span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground text-xs">
-											{SCOPE_LABEL[t.scope]}
-										</span>
-										{revoked && (
-											<span className="text-[var(--uncovered)] text-xs">
-												revoked
+								I've saved it
+							</Button>
+						</div>
+					</div>
+				)}
+
+				{list.data && list.data.length === 0 && (
+					<p className="text-muted-foreground text-sm">No tokens yet.</p>
+				)}
+				{list.data && list.data.length > 0 && (
+					<ul className="flex flex-col divide-y divide-border rounded-xl border border-border max-md:overflow-hidden max-md:rounded-2xl max-md:bg-card">
+						{list.data.map((t) => {
+							const revoked = t.revokedAt != null;
+							const expiresMs = asMs(t.expiresAt);
+							const expired = expiresMs != null && expiresMs < Date.now();
+							return (
+								<li
+									key={t.id}
+									className={`flex items-start justify-between gap-3 px-4 py-3 ${revoked ? "opacity-50" : ""}`}
+								>
+									<div className="flex min-w-0 flex-col gap-0.5">
+										<div className="flex flex-wrap items-center gap-x-2">
+											<span className="break-words font-medium text-sm">
+												{t.name}
 											</span>
-										)}
-										{!revoked && expired && (
-											<span className="text-[var(--uncovered)] text-xs">
-												expired
+											<span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground text-xs">
+												{SCOPE_LABEL[t.scope]}
 											</span>
-										)}
+											{revoked && (
+												<span className="text-[var(--uncovered)] text-xs">
+													revoked
+												</span>
+											)}
+											{!revoked && expired && (
+												<span className="text-[var(--uncovered)] text-xs">
+													expired
+												</span>
+											)}
+										</div>
+										<span className="tnum break-all text-muted-foreground text-xs">
+											{t.prefix}…
+										</span>
+										<span className="text-muted-foreground text-xs">
+											Created {formatRelativeTime(asMs(t.createdAt))} · Last
+											used{" "}
+											{t.lastUsedAt
+												? formatRelativeTime(asMs(t.lastUsedAt))
+												: "never"}
+											{expiresMs != null && !revoked && !expired
+												? ` · Expires ${formatDate(expiresMs)}`
+												: ""}
+										</span>
 									</div>
-									<span className="tnum break-all text-muted-foreground text-xs">
-										{t.prefix}…
-									</span>
-									<span className="text-muted-foreground text-xs">
-										Created {formatRelativeTime(asMs(t.createdAt))} · Last used{" "}
-										{t.lastUsedAt
-											? formatRelativeTime(asMs(t.lastUsedAt))
-											: "never"}
-										{expiresMs != null && !revoked && !expired
-											? ` · Expires ${formatDate(expiresMs)}`
-											: ""}
-									</span>
-								</div>
-								{!revoked && (
-									<ArmedDelete
-										size="sm"
-										label="Revoke"
-										title="Revoke token"
-										disabled={revoke.isPending}
-										onConfirm={() => revoke.mutate({ id: t.id })}
-										className="shrink-0 max-md:min-h-11"
-									/>
-								)}
-							</li>
-						);
-					})}
-				</ul>
-			)}
-		</Section>
+									{!revoked && (
+										<ArmedDelete
+											size="sm"
+											label="Revoke"
+											title="Revoke token"
+											disabled={revoke.isPending}
+											onConfirm={() => revoke.mutate({ id: t.id })}
+											className="shrink-0 max-md:min-h-11"
+										/>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+				)}
+			</Section>
+		</div>
 	);
 }
 
@@ -445,7 +522,7 @@ function RecentChanges() {
 	return (
 		<Section title="Recent changes">
 			<p className="max-w-lg text-muted-foreground text-sm">
-				The last 50 writes to your data, from the app and from Claude. Edits to
+				The last 50 writes to your data, from the app and over MCP. Edits to
 				holdings and recurring expenses can be undone.
 			</p>
 			{q.data && q.data.length === 0 && (
@@ -478,7 +555,7 @@ function RecentChanges() {
 									>
 										{formatRelativeTime(asMs(c.at))} ·{" "}
 										{c.source === "mcp"
-											? `Claude · ${c.tokenName ?? "token"}`
+											? `MCP · ${c.tokenName ?? "token"}`
 											: "App"}
 									</span>
 									{c.entity && (

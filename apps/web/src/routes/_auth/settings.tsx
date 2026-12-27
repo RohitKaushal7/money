@@ -26,9 +26,9 @@ import {
 	SwitchRow,
 } from "@/components/list-group";
 import { AccountTab } from "@/components/settings/account-tab";
-import { ClaudeTab } from "@/components/settings/claude-tab";
 import { DataTab } from "@/components/settings/data-tab";
 import { LayoutTab } from "@/components/settings/layout-tab";
+import { McpTab } from "@/components/settings/mcp-tab";
 import { NotificationsTab } from "@/components/settings/notifications-tab";
 import { SecurityTab } from "@/components/settings/security-tab";
 import { TabBar } from "@/components/tab-bar";
@@ -43,7 +43,7 @@ const TABS = [
 	{ key: "notifications", label: "Notifications" },
 	{ key: "account", label: "Account" },
 	{ key: "data", label: "Data" },
-	{ key: "claude", label: "Claude" },
+	{ key: "mcp", label: "MCP" },
 ] as const;
 
 type Tab = (typeof TABS)[number]["key"];
@@ -55,7 +55,7 @@ const ICON: Record<Tab, typeof Coins> = {
 	notifications: Bell,
 	account: UserRound,
 	data: Download,
-	claude: Bot,
+	mcp: Bot,
 };
 
 const BLURB: Record<Tab, string> = {
@@ -65,7 +65,7 @@ const BLURB: Record<Tab, string> = {
 	notifications: "Reminders on this device, and which ones you get.",
 	account: "Who you are, and where you're signed in.",
 	data: "Export your transactions, plan, and spending as CSV.",
-	claude: "Let Claude Code read your data, and see what it changed.",
+	mcp: "Connect AI tools to your data, and see what they changed.",
 };
 
 export const Route = createFileRoute("/_auth/settings")({
@@ -76,7 +76,10 @@ export const Route = createFileRoute("/_auth/settings")({
 	validateSearch: (search: Record<string, unknown>): { tab?: Tab } => ({
 		tab: TABS.some((t) => t.key === search.tab)
 			? (search.tab as Tab)
-			: undefined,
+			: // the MCP section's name until v1.12
+				search.tab === "claude"
+				? "mcp"
+				: undefined,
 	}),
 });
 
@@ -125,7 +128,7 @@ function TabContent({ tab }: { tab: Tab }) {
 			{tab === "notifications" && <NotificationsTab />}
 			{tab === "account" && <AccountTab />}
 			{tab === "data" && <DataTab />}
-			{tab === "claude" && <ClaudeTab />}
+			{tab === "mcp" && <McpTab />}
 		</div>
 	);
 }
