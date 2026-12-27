@@ -263,14 +263,17 @@ export function HoldingSheet({
 	const numbersOk = [s.value, s.ratePct, s.monthly].every(
 		(v) => v === "" || Number.isFinite(Number(v)),
 	);
-	const canSave = !!draft.name && maturityOk && numbersOk;
+	// An unfinished new person would leave the holding in the wrong name.
+	const canSave = !!draft.name && maturityOk && numbersOk && !addingPerson;
 	const hint = !draft.name
 		? "Give it a name"
 		: !maturityOk
 			? "The maturity date isn't a real day"
 			: !numbersOk
 				? "One of the figures isn't a number"
-				: undefined;
+				: addingPerson
+					? "Add the person first, or cancel"
+					: undefined;
 
 	const ownerId = s.owner === ME ? undefined : s.owner;
 	const clubbed =

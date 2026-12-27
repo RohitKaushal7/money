@@ -138,6 +138,25 @@ describe("the owner, tax-free and counts-in-plan settings", () => {
 		).toBeUndefined();
 	});
 
+	test("a holding whose person is gone can still be edited", async () => {
+		const c = await user("own-9");
+		const ownerId = await asha(c);
+		const id = Number(
+			(await c.plan.addInvestment({ ...fd, name: "FD", ownerId })).id,
+		);
+		await c.plan.deleteInvestment({ id });
+		const [deleted] = await c.changes.list();
+		await c.people.remove({ id: ownerId });
+		await c.changes.undo({ id: deleted?.id ?? 0 });
+		// the sheet sends the owner back with every save
+		const edited = await c.plan.updateInvestment({
+			id,
+			ownerId,
+			currentValue: 5,
+		});
+		expect(edited).toMatchObject({ currentValue: 5, ownerId: String(ownerId) });
+	});
+
 	test("a change of owner can be undone", async () => {
 		const c = await user("own-5");
 		const ownerId = await asha(c);

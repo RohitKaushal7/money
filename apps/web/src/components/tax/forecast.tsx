@@ -4,6 +4,7 @@ import { Select } from "@money/ui/components/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { HoldingSheet } from "@/components/plan/holding-sheet";
 import { PersonForm } from "@/components/plan/person-form";
 import { useItemSheet } from "@/components/plan/use-item-sheet";
@@ -63,17 +64,22 @@ export function TaxForecastSection({
 		haptics.saved();
 		done();
 	};
+	// The sheet has closed by the time a save fails, so a failure has to say so itself.
+	const onError = (e: Error) => toast.error(`Not saved: ${e.message}`);
 	const add = useMutation({
 		...orpc.plan.addInvestment.mutationOptions(),
 		onSuccess: saved,
+		onError,
 	});
 	const update = useMutation({
 		...orpc.plan.updateInvestment.mutationOptions(),
 		onSuccess: saved,
+		onError,
 	});
 	const del = useMutation({
 		...orpc.plan.deleteInvestment.mutationOptions(),
 		onSuccess: done,
+		onError,
 	});
 
 	const f = forecast.data;

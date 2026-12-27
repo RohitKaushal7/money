@@ -67,7 +67,13 @@ export interface ForecastPerson {
 
 export interface TaxForecast {
 	people: ForecastPerson[];
+	/** what the holdings add to everyone's tax */
 	totalTax: number;
+	/**
+	 * Everyone's whole tax, the owner's salary included. Compare two forecasts on this: moving a holding can change
+	 * which regime is cheaper for the owner, and then `totalTax` is measured from a different starting point.
+	 */
+	wholeTax: number;
 }
 
 /** The age from which Form 121 needs only that no tax is due. */
@@ -112,9 +118,13 @@ export function taxForecast(input: {
 			0,
 		);
 
-	const taxOf = (payer: string | null, taxable: number): number => {
+	/** `added` is what the holdings cost; `whole` is the payer's entire tax. */
+	const taxOf = (
+		payer: string | null,
+		taxable: number,
+	): { added: number; whole: number } => {
 		if (payer !== null) {
-			return computeRegime(
+			const { totalTax } = computeRegime(
 				{
 					salary: 0,
 					otherIncome: taxable,
@@ -123,16 +133,19 @@ export function taxForecast(input: {
 				},
 				"new",
 				rulesFy,
-			).totalTax;
+			);
+			return { added: totalTax, whole: totalTax };
 		}
 		// What the holdings add on top of the salary and gains, under one regime.
 		const earning = { ...input.me.inputs, otherIncome: taxable };
 		const regime =
 			input.me.regime ?? compareRegimes(earning, rulesFy).recommended;
-		return (
-			computeRegime(earning, regime, rulesFy).totalTax -
-			computeRegime({ ...earning, otherIncome: 0 }, regime, rulesFy).totalTax
-		);
+		const whole = computeRegime(earning, regime, rulesFy).totalTax;
+		const without = { ...earning, otherIncome: 0 };
+		return {
+			added: whole - computeRegime(without, regime, rulesFy).totalTax,
+			whole,
+		};
 	};
 
 	const known = new Set(people.map((p) => p.id));
@@ -152,10 +165,14 @@ export function taxForecast(input: {
 		...lost.map((id) => ({ id, name: "Unknown person" })),
 	];
 
-	const totals = new Map<string | null, { taxable: number; tax: number }>(
+	const totals = new Map<
+		string | null,
+		{ taxable: number; tax: number; whole: number }
+	>(
 		everyone.map((p) => {
 			const taxable = incomeOf(p.id, false);
-			return [p.id, { taxable, tax: taxOf(p.id, taxable) }];
+			const { added, whole } = taxOf(p.id, taxable);
+			return [p.id, { taxable, tax: added, whole }];
 		}),
 	);
 
@@ -225,6 +242,7 @@ export function taxForecast(input: {
 	return {
 		people: result,
 		totalTax: result.reduce((sum, p) => sum + p.tax, 0),
+		wholeTax: [...totals.values()].reduce((sum, t) => sum + t.whole, 0),
 	};
 }
 

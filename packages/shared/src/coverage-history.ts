@@ -7,6 +7,7 @@
  * directly (ADR-0007).
  */
 
+import { isCounted } from "./people";
 import type { Investment } from "./types";
 
 /** YYYY-MM for a date. Defaults to the server clock's today. */
@@ -46,7 +47,7 @@ export function asOfFor(month: string, today: string): string {
  * in the trend that never happened.
  *
  * A holding that is gone keeps what the snapshot recorded. One recorded before these settings existed follows
- * its group when everything left in it agrees, else it is taxable and the owner's. `countsInPlan` is left as it
+ * its group when everything of the owner's left in it agrees, else it is taxable and the owner's. `countsInPlan` is left as it
  * was: a snapshot holds only what counted that month.
  */
 export function overlayTaxFields(
@@ -58,7 +59,9 @@ export function overlayTaxFields(
 		let from: Investment | undefined = byId.get(inv.id);
 		if (!from && inv.taxFree !== undefined) from = inv;
 		if (!from && inv.group) {
-			const [first, ...rest] = current.filter((i) => i.group === inv.group);
+			const [first, ...rest] = current.filter(
+				(i) => isCounted(i) && i.group === inv.group,
+			);
 			const agree = rest.every(
 				(i) => !!i.taxFree === !!first?.taxFree && i.ownerId === first?.ownerId,
 			);

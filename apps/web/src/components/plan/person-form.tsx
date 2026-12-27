@@ -79,7 +79,17 @@ export function PersonForm({
 	};
 
 	return (
-		<div className="flex flex-col gap-2 rounded-2xl border border-border p-2">
+		// biome-ignore lint/a11y/noStaticElementInteractions: only catches Enter from the fields inside
+		<div
+			className="flex flex-col gap-2 rounded-2xl border border-border p-2"
+			// This sits inside the holding sheet's form, where Enter would save the holding instead.
+			onKeyDown={(e) => {
+				if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement))
+					return;
+				e.preventDefault();
+				if (hint === null && !pending) save();
+			}}
+		>
 			<div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-secondary/60">
 				<InputRow
 					label="Name"

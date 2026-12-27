@@ -1,4 +1,5 @@
 import { createContext, UNLOCK_HEADER } from "@money/api/context";
+import { logError } from "@money/api/log-error";
 import { handleMcp } from "@money/api/mcp/handler";
 import { startNotificationScheduler } from "@money/api/notifications/scheduler";
 import { appRouter } from "@money/api/routers/index";
@@ -57,7 +58,7 @@ export const apiHandler = new OpenAPIHandler(appRouter, {
 	],
 	interceptors: [
 		onError((error) => {
-			console.error(error);
+			logError(error);
 		}),
 	],
 });
@@ -65,7 +66,7 @@ export const apiHandler = new OpenAPIHandler(appRouter, {
 export const rpcHandler = new RPCHandler(appRouter, {
 	interceptors: [
 		onError((error) => {
-			console.error(error);
+			logError(error);
 		}),
 	],
 });

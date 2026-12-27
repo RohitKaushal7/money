@@ -175,7 +175,7 @@ export const taxRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					"What the holdings cost in income tax, holding by holding and person by person, to plan whose name to hold what in. It is a full year at today's holdings, not the tax due for the year so far, and leaves out TDS already cut. Input, optional: `moves`, a list of `{ holdingId, ownerId }` (`ownerId` a person's id from people_list, or null for the owner) to try holdings in other names; nothing is saved, and `saving` then says how much less tax everyone would pay together a year (negative = more). Returns `people`, the owner first (id and name null). Each has `taxable` and `taxFree` yearly income, `tax` (for the owner: what the holdings add on top of the salary), `rate`, `holdings` in their name (each with `yearlyIncome` and `tax`, null when growth, matured or inactive), and `room` (null for the owner) with `noTds` (how much more they can earn while Form 121 still stops TDS), `noTax` (how much more before any tax is due) and `returnAbove` (above this income they must file a return). `clubbed` true means the holding is in their name but the law taxes it as the owner's: money the owner gave a spouse or son's wife, or a minor child's. Also returns `totalTax`, `fy`, `salary` (null when none is saved: the owner's tax then can't be judged), and `profileFy` / `rulesFy`, the years the salary and the tax rules come from. Amounts are INR.",
+					"What the holdings cost in income tax, holding by holding and person by person, to plan whose name to hold what in. It is a full year at today's holdings, not the tax due for the year so far, and leaves out TDS already cut. Input, optional: `moves`, a list of `{ holdingId, ownerId }` (`ownerId` a person's id from people_list, or null for the owner) to try holdings in other names; nothing is saved, and `saving` then says how much less tax everyone would pay together a year (negative = more). Returns `people`, the owner first (id and name null). Each has `taxable` and `taxFree` yearly income, `tax` (for the owner: what the holdings add on top of the salary), `rate`, `holdings` in their name (each with `yearlyIncome` and `tax`, null when growth, matured or inactive), and `room` (null for the owner) with `noTds` (how much more they can earn while Form 121 still stops TDS), `noTax` (how much more before any tax is due) and `returnAbove` (above this income they must file a return). `clubbed` true means the holding is in their name but the law taxes it as the owner's: money the owner gave a spouse or son's wife, or a minor child's. Also returns `totalTax` (what the holdings add), `wholeTax` (everyone's entire tax, the owner's salary included; compare forecasts on this one), `fy`, `salary` (null when none is saved: the owner's tax then can't be judged), and `profileFy` / `rulesFy`, the years the salary and the tax rules come from. Amounts are INR.",
 			},
 		})
 		.input(
@@ -216,7 +216,7 @@ export const taxRouter = {
 					return { holdingId, ownerId };
 				});
 				({ forecast } = await loadForecast(context, moves));
-				saving = now.totalTax - forecast.totalTax;
+				saving = now.wholeTax - forecast.wholeTax;
 			}
 			return {
 				fy: my.currentFy,

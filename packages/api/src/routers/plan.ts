@@ -377,7 +377,15 @@ export const planRouter = {
 		.input(investmentInput.partial().merge(idInput))
 		.handler(async ({ context, input }) => {
 			const { id, ...rest } = input;
-			await assertPerson(context.appDb, rest.ownerId);
+			if (rest.ownerId != null) {
+				const [now] = await context.appDb
+					.select({ ownerId: investments.ownerId })
+					.from(investments)
+					.where(eq(investments.id, id));
+				// Saving a holding as it stands is fine even when its person has since been removed.
+				if (now?.ownerId !== rest.ownerId)
+					await assertPerson(context.appDb, rest.ownerId);
+			}
 			const [row] = await context.appDb
 				.update(investments)
 				.set(rest)

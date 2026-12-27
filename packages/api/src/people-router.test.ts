@@ -1,7 +1,8 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import type { Context } from "./context";
 
 process.env.SKIP_ENV_VALIDATION = "1";
@@ -14,6 +15,7 @@ const { changeLog, investments } = await import("@money/db");
 const { provisionUserApp } = await import("@money/db/migrate");
 const { appRouter } = await import("./routers/index");
 const { appDbFor, controlDb } = await import("./db");
+const { logError } = await import("./log-error");
 
 const client = createRouterClient(appRouter, {
 	context: {
@@ -67,6 +69,49 @@ describe("people", () => {
 		await expect(
 			client.people.add({ name: "asha", relation: "other" }),
 		).rejects.toMatchObject({ code: "CONFLICT" });
+	});
+
+	test("two adds of the same PAN at once: one wins, the other is told why", async () => {
+		const add = (name: string) =>
+			client.people.add({ name, relation: "other", pan: "PQRPK5555Z" });
+		const results = await Promise.allSettled([add("One"), add("Two")]);
+		const lost = results.find((r) => r.status === "rejected");
+		expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+		expect(lost?.reason).toMatchObject({ code: "CONFLICT" });
+		expect(lost?.reason.message).not.toContain("PQRPK5555Z");
+	});
+
+	test("a failed request logs its error without the PAN", async () => {
+		const failure = async (pan: string) => {
+			try {
+				await client.people.add({ name: "", relation: "other", pan });
+			} catch (e) {
+				return e;
+			}
+			throw new Error("should have been refused");
+		};
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		// what the console would print, nested causes included
+		const printed = () =>
+			logged.mock.calls
+				.flat()
+				.map((a) => (typeof a === "string" ? a : inspect(a, { depth: 10 })))
+				.join(" ");
+		try {
+			// well-formed, spaced and lower case, and mistyped
+			for (const pan of [PAN, "abc pk1234 l", "ABCPK12345"]) {
+				logged.mockClear();
+				logError("[test]", await failure(pan));
+				const text = printed();
+				expect(text).toContain("[test]");
+				expect(text).toContain("name");
+				expect(text).not.toContain(pan);
+			}
+			logError(new Error(`Failed query: insert\nparams: Asha,${PAN},parent`));
+			expect(printed()).not.toContain(PAN);
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	test("a malformed PAN and an impossible birth year are refused", async () => {

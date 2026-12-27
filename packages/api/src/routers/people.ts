@@ -91,6 +91,25 @@ async function refuseClash(
 	}
 }
 
+/** Two saves at once can both pass {@link refuseClash}; the table's own unique indexes then stop the second. */
+async function savingPerson<T>(write: () => Promise<T>): Promise<T> {
+	try {
+		return await write();
+	} catch (e) {
+		for (let cause: unknown = e; cause instanceof Error; cause = cause.cause) {
+			const taken = /UNIQUE constraint failed: people\.(name|pan)/.exec(
+				cause.message,
+			)?.[1];
+			if (taken) {
+				throw new ORPCError("CONFLICT", {
+					message: `Someone with that ${taken === "pan" ? "PAN" : "name"} was just added.`,
+				});
+			}
+		}
+		throw e;
+	}
+}
+
 export const peopleRouter = {
 	list: protectedProcedure
 		.meta({
@@ -113,10 +132,9 @@ export const peopleRouter = {
 		.input(personInput)
 		.handler(async ({ context, input }) => {
 			await refuseClash(context.appDb, input);
-			const [row] = await context.appDb
-				.insert(people)
-				.values(input)
-				.returning();
+			const [row] = await savingPerson(() =>
+				context.appDb.insert(people).values(input).returning(),
+			);
 			if (!row) throw new Error("insert failed");
 			return toPerson(row);
 		}),
@@ -133,11 +151,13 @@ export const peopleRouter = {
 		.handler(async ({ context, input }) => {
 			const { id, ...rest } = input;
 			await refuseClash(context.appDb, rest, id);
-			const [row] = await context.appDb
-				.update(people)
-				.set({ ...rest, updatedAt: new Date() })
-				.where(eq(people.id, id))
-				.returning();
+			const [row] = await savingPerson(() =>
+				context.appDb
+					.update(people)
+					.set({ ...rest, updatedAt: new Date() })
+					.where(eq(people.id, id))
+					.returning(),
+			);
 			return row ? toPerson(row) : null;
 		}),
 

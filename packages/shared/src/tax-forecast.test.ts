@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Person } from "./people";
-import { ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
+import { compareRegimes, ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
 import { kpiTaxRate, type TaxForecast, taxForecast } from "./tax-forecast";
 import type { Investment } from "./types";
 
@@ -175,6 +175,41 @@ describe("what if someone else held it", () => {
 		expect(of(after, "s").tax).toBe(0);
 		expect(of(after, null).tax).toBeCloseTo(31_200, 2);
 	});
+});
+
+test("a saving counts the whole tax, even when the move changes the cheaper regime", () => {
+	// deductions near break-even: with the interest one regime wins, without it the other
+	const inputs = {
+		salary: 1_300_000,
+		otherIncome: 0,
+		capitalGains: { ...ZERO_CG },
+		deductions: {
+			s80c: 150_000,
+			s80d: 25_000,
+			s80tta: 0,
+			s80dd: 0,
+			hra: 400_000,
+		},
+	};
+	const over = { me: { inputs, regime: null } };
+	const before = run([fd], [a], over);
+	const after = run([fd], [a], {
+		...over,
+		moves: [{ holdingId: "fd", ownerId: "a" }],
+	});
+	const bill = (otherIncome: number) => {
+		const c = compareRegimes({ ...inputs, otherIncome }, "FY2026-27");
+		return Math.min(c.old.totalTax, c.new.totalTax);
+	};
+	expect(before.wholeTax - after.wholeTax).toBeCloseTo(
+		bill(100_000) - bill(0),
+		2,
+	);
+	// the difference between the two holdings figures alone would be wrong here
+	expect(before.totalTax - after.totalTax).not.toBeCloseTo(
+		bill(100_000) - bill(0),
+		0,
+	);
 });
 
 describe("the figures hold together", () => {

@@ -10,6 +10,7 @@ import {
 import { ORPCError } from "@orpc/server";
 
 import { controlDb } from "../db";
+import { logError } from "../log-error";
 import { verifyToken } from "../tokens";
 import "./extra-tools";
 import { MCP_INSTRUCTIONS } from "./instructions";
@@ -75,7 +76,7 @@ interface Issue {
 function errorResult(name: string, e: unknown): CallToolResult {
 	if (!(e instanceof ORPCError)) {
 		// The same as /rpc: an unexpected failure is logged here and reported without its internals.
-		console.error(`[mcp] ${name} failed:`, e);
+		logError(`[mcp] ${name} failed:`, e);
 		return text(`${name} failed: Internal server error`, true);
 	}
 	const lines = [`${e.code}: ${e.message}`];

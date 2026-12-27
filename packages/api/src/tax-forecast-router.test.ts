@@ -106,6 +106,31 @@ describe("tax.forecast", () => {
 		);
 	});
 
+	test("the saving is what the owner's bill really drops by when the regime flips", async () => {
+		const c = await user("fc-flip");
+		await c.tax.upsert({
+			fy: currentFy(),
+			salaryIncome: 1_300_000,
+			basicSalary: 1_000_000,
+			hraReceived: 400_000,
+			rentPaid: 600_000,
+			metro: true,
+			deductions: { s80c: 150_000, s80d: 25_000 },
+		});
+		const p = await c.people.add({ name: "Asha", relation: "parent" });
+		const h = await c.plan.addInvestment({ ...fd, name: "FD" });
+		const bill = async (otherIncome: number) => {
+			await c.tax.upsert({ fy: currentFy(), otherIncome });
+			const r = await c.tax.compute({ fy: currentFy() });
+			return Math.min(r.old.totalTax, r.new.totalTax);
+		};
+		const real = (await bill(100_000)) - (await bill(0));
+		const f = await c.tax.forecast({
+			moves: [{ holdingId: Number(h.id), ownerId: Number(p.id) }],
+		});
+		expect(f.saving).toBeCloseTo(real, 2);
+	});
+
 	test("a move naming something that doesn't exist is refused", async () => {
 		const c = await user("fc-bad");
 		const h = await c.plan.addInvestment({ ...fd, name: "FD" });

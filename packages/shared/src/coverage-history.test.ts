@@ -153,6 +153,20 @@ describe("overlayTaxFields", () => {
 		});
 	});
 
+	test("someone else's own money in the same group says nothing about the owner's", () => {
+		const theirs = inv({
+			id: "x",
+			group: "G",
+			ownerId: "7",
+			taxFree: true,
+			countsInPlan: false,
+		});
+		expect(one({ group: "G" }, [theirs])).toEqual({
+			taxFree: false,
+			ownerId: undefined,
+		});
+	});
+
 	test("what counted that month is history, and stays", () => {
 		const [out] = overlayTaxFields(
 			[inv({ id: "old" })],
