@@ -38,7 +38,8 @@ income holding, including ones whose interest is exempt.
 ## Alternatives considered
 
 - **Build the page from ITR and AIS files.** Official, but months late, and bank FDs only appear after year end.
-  They come later, as a check on the forecast.
+  They come later, as a check on the forecast (done in [0021](0021-official-figures-check-the-plan.md); an AIS turned out
+  to run about a quarter behind, not a year).
 - **A login per person with a family view.** The cleanest separation, but a holding taxed as one person's and
   counted in another's plan would have to exist twice.
 - **One "mine or theirs" switch.** Coverage would fall with every gift although the family is better off.

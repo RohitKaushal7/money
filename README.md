@@ -18,7 +18,8 @@ isolated in its own set of database files.
 - **Spending** — monthly category trends, a stacked-bar history, and plan-budget overlays.
 - **Transactions & Import** — a generic field-mapping CSV importer (onboard any bank's statement), inline
   categorisation with editable rules, and split editing.
-- **Tax (India)** — old-vs-new regime comparison, deduction planning, and capital-gains buckets.
+- **Tax (India)** — old-vs-new regime comparison, deduction planning, what each holding costs in tax, and your AIS
+  and filed return next to it: tax already deducted, what is left to cover, and what doesn't line up.
 - **Cards** — which card to pay with, in your own words, and which ones to keep: bills, due dates, fees and
   limits bank by bank, with the last day to ask for a card to be closed before its fee.
 - **Multi-currency**, plus a **superadmin dashboard** for inviting and managing users.

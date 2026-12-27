@@ -41,8 +41,8 @@ Architecture, boundaries, and docs only (this session):
 - Old vs new regime comparison; deduction planning (80C / 80D / HRA / …); "how much more deduction to make
   old regime win."
 - ✅ (2026-12-27) What each holding costs in tax, whose name it is in, and what moving it would save (ADR-0019).
-- **Next:** import ITR and AIS files to check the forecast and see TDS; then reminders for advance tax, unused
-  LTCG exemption and Form 121.
+- ✅ (2026-12-27) ITR and AIS files checked against the holdings: TDS taken, tax still to cover, differences (ADR-0021).
+- **Next:** reminders for advance tax, unused LTCG exemption and Form 121.
 - **Open:** tax-slab source — hardcoded tables vs a live source (`init.md` §6).
 
 ## Phase 3 — Calculators & rewards

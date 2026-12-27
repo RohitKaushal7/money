@@ -26,6 +26,7 @@ note (see 0011, revised 2026-07-19 before the KPI shipped).
 | [0018](0018-recurring-payment-history.md) | Recurring payment history: an owner-kept ledger laid over the schedule; a new price applies from now on |
 | [0019](0019-holdings-have-a-taxpayer.md) | Holdings have a taxpayer: other people as labels, not users; tax-free and counts-in-plan per holding; full-year tax forecast — *amends 0010 D1* |
 | [0020](0020-cards-in-the-owners-words.md) | Cards hold the owner's own words and aren't ranked; banks hold shared limits; fees count only through Plan; "Paid with" links by name |
+| [0021](0021-official-figures-check-the-plan.md) | AIS and ITR imports check the plan and never change it; opened in the browser; payers linked to holdings by the owner |
 
 These ADRs are the durable design record — the *why* behind every hard rule in `CLAUDE.md`. See
 `docs/roadmap.md` for phasing.
