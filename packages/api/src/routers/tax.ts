@@ -119,7 +119,7 @@ export const taxRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					'Create or update the owner\'s tax profile for one financial year. Input: `fy` (required, label like "FY2025-26"); every other field is optional and an omitted field keeps its stored value: `regimeChoice` (old | new), `salaryIncome`, `otherIncome`, `basicSalary`, `hraReceived`, `rentPaid` (all annual INR; `otherIncome` unset falls back to the taxable passive income seen in statements, `rentPaid` unset to the rent seen in statements), `metro` (true for a metro city), `capitalGains` (object of INR amounts, negative for a loss: equityStcg, equityLtcg, crypto, otherStcg, otherLtcg), `deductions` (object of INR amounts: s80c, s80d, s80tta, s80dd), `notes`. null clears a scalar field (regimeChoice, salaryIncome, otherIncome, basicSalary, hraReceived, rentPaid, metro, notes). `capitalGains` and `deductions` cannot be null and are not merged key by key: sending either replaces the whole stored object, with its unspecified keys set to 0. Returns the saved profile.',
+					'Create or update the owner\'s tax profile for one financial year. Input: `fy` (required, label like "FY2025-26"); every other field is optional and an omitted field keeps its stored value: `regimeChoice` (old | new), `salaryIncome`, `otherIncome`, `basicSalary`, `hraReceived`, `rentPaid` (all annual INR; `otherIncome` unset is worked out: from the holdings and the AIS for this year, from statements for a past one, `rentPaid` unset to the rent seen in statements), `metro` (true for a metro city), `capitalGains` (object of INR amounts, negative for a loss: equityStcg, equityLtcg, crypto, otherStcg, otherLtcg), `deductions` (object of INR amounts: s80c, s80d, s80tta, s80dd), `notes`. null clears a scalar field (regimeChoice, salaryIncome, otherIncome, basicSalary, hraReceived, rentPaid, metro, notes). `capitalGains` and `deductions` cannot be null and are not merged key by key: sending either replaces the whole stored object, with its unspecified keys set to 0. Returns the saved profile.',
 			},
 		})
 		.input(
@@ -193,7 +193,7 @@ export const taxRouter = {
 				),
 				hraExemption: inputs.deductions.hra,
 				otherIncome,
-				salarySaved: row?.salaryIncome != null,
+				salarySaved: (row?.salaryIncome ?? 0) > 0,
 				availableFys: Object.keys(TAX_YEARS),
 			};
 		}),

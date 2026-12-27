@@ -444,6 +444,14 @@ test("importing moves none of the owner's own figures", async () => {
 	expect(await all()).toEqual(before);
 });
 
+test("a salary of 0 is no salary", async () => {
+	await bond();
+	await client.tax.upsert({ fy: FY, salaryIncome: 0 });
+	expect((await official()).cover).toBeNull();
+	expect((await client.tax.compute({ fy: FY })).salarySaved).toBe(false);
+	expect((await client.tax.forecast({})).salary).toBeNull();
+});
+
 test("without a salary there is nothing to work the rest out from", async () => {
 	await db().delete(taxProfiles);
 	await client.taxFiles.save({
@@ -465,9 +473,13 @@ test("no files: what the holdings add, with nothing taken yet", async () => {
 });
 
 describe("tax the owner says they paid", () => {
-	const paidIn = (amount: number) =>
-		aisFile({ paid: [taxPaid([[YEAR, String(amount), APRIL]])] });
 	const today = istToday();
+	const paidIn = (amount: number) =>
+		aisFile({
+			paid: [
+				taxPaid([[YEAR, String(amount), today.split("-").reverse().join("/")]]),
+			],
+		});
 
 	test("counts at once, and gives way to the AIS", async () => {
 		await bond();

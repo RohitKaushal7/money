@@ -90,7 +90,7 @@ export function whenToPay(o: {
 	if (o.today > due)
 		return {
 			tone: "late",
-			text: "Was due 15 March. Pay it before 31 March to keep interest down.",
+			text: "Was due 15 March. Pay it by 31 March to keep interest down.",
 		};
 	const doubtful = o.left - (o.likely ?? 0) < ADVANCE_TAX_FROM;
 	return {

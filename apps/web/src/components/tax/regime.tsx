@@ -1,4 +1,5 @@
-import { TAX_YEARS } from "@money/shared";
+import { allowedDeductions, fyLabelForDate, TAX_YEARS } from "@money/shared";
+import { istToday } from "@money/shared/notifications";
 import { Button } from "@money/ui/components/button";
 import {
 	useIsMutating,
@@ -109,8 +110,14 @@ function useProfileDraft(fy: string) {
 		if (settled) setDraft((d) => d ?? draftOf(stored.data));
 	}, [settled, stored.data]);
 
-	const change = (patch: Partial<Draft>) => {
+	/** `save` false: typed but not worth keeping, like the empty field on the way to another salary */
+	const change = (patch: Partial<Draft>, save = true) => {
 		setDraft((d) => d && { ...d, ...patch });
+		if (!save) {
+			for (const key of Object.keys(patch) as (keyof Draft)[])
+				delete pending.current[key];
+			return;
+		}
 		pending.current = { ...pending.current, ...patch };
 		clearTimeout(timer.current);
 		timer.current = setTimeout(flush, 500);
@@ -140,6 +147,16 @@ export function RegimeTab({ fy }: { fy: string }) {
 		orpc.tax.suggestIncome.queryOptions({ input: { fy } }),
 	).data;
 	const [row, setRow] = useState<RowKey | null>(null);
+	// Until this year has rules there is no comparison to say what the income is, so it is asked for as Overview does.
+	const early = !hasRules && fy === fyLabelForDate(istToday());
+	const cover = useQuery({
+		...orpc.taxFiles.official.queryOptions({ input: { fy, personId: null } }),
+		enabled: early,
+	}).data?.cover;
+	const held = useQuery({
+		...orpc.tax.forecast.queryOptions({ input: {} }),
+		enabled: early,
+	}).data?.people[0]?.taxable;
 
 	if (!draft)
 		return (
@@ -153,10 +170,11 @@ export function RegimeTab({ fy }: { fy: string }) {
 
 	const hint = Math.round(statements?.salaryHint ?? 0);
 	// A verdict on a salary of 0 would be wrong, and so would the after-tax rate the profile feeds.
-	if (stored?.salaryIncome == null)
+	if (!stored?.salaryIncome)
 		return (
 			<AddSalary
 				fy={fy}
+				hasRules={hasRules}
 				hint={hint}
 				saving={saving}
 				onSave={(salaryIncome) => {
@@ -168,7 +186,8 @@ export function RegimeTab({ fy }: { fy: string }) {
 
 	const c = hasRules ? compute.data : undefined;
 	const income = c?.otherIncome;
-	const worked = Math.round(income?.workedOut ?? statements?.passive ?? 0);
+	const workedOut = early ? (cover?.income ?? held) : income?.workedOut;
+	const worked = Math.round(workedOut ?? statements?.passive ?? 0);
 	const { capitalGains: cg, deductions: d } = draft;
 	const setCg = (part: Partial<Draft["capitalGains"]>) =>
 		change({ capitalGains: { ...cg, ...part } });
@@ -177,8 +196,7 @@ export function RegimeTab({ fy }: { fy: string }) {
 	const gains = Object.values(cg).reduce((n, v) => n + v, 0);
 	const exempt = TAX_YEARS[fy]?.cg.equityLtcgExempt ?? 0;
 	const used = c ? Math.max(0, exempt - c.ltcgHeadroom) : 0;
-	const deducted =
-		d.s80c + d.s80d + d.s80tta + d.s80dd + (c?.hraExemption ?? 0);
+	const deducted = allowedDeductions({ ...d, hra: c?.hraExemption ?? 0 });
 	const toggle = (key: RowKey) => setRow((r) => (r === key ? null : key));
 
 	return (
@@ -208,13 +226,15 @@ export function RegimeTab({ fy }: { fy: string }) {
 				<ul className="flex flex-col rounded-2xl border border-border bg-card px-4">
 					<BasisRow
 						label="Salary"
-						value={fmt(draft.salaryIncome)}
+						value={fmt(draft.salaryIncome || stored.salaryIncome)}
 						open={row === "salary"}
 						onToggle={() => toggle("salary")}
 					>
 						<SalaryField
 							value={draft.salaryIncome}
-							onChange={(salaryIncome) => change({ salaryIncome })}
+							onChange={(salaryIncome) =>
+								change({ salaryIncome }, salaryIncome > 0)
+							}
 							hint={hint}
 						/>
 					</BasisRow>
@@ -236,7 +256,7 @@ export function RegimeTab({ fy }: { fy: string }) {
 								{draft.otherIncome !== null ? (
 									<>
 										You typed this.{" "}
-										{income && income.workedOut !== null
+										{workedOut != null
 											? `Overview uses ${fmt(worked)}.`
 											: `Statements add up to ${fmt(worked)}.`}{" "}
 										<button
@@ -247,7 +267,7 @@ export function RegimeTab({ fy }: { fy: string }) {
 											Use that here too
 										</button>
 									</>
-								) : income?.from === "holdings" ? (
+								) : workedOut != null ? (
 									"From your holdings and AIS. Type a figure to try another."
 								) : (
 									"Added up from your statements. Type a figure to use another."
@@ -409,11 +429,13 @@ function SalaryField({
 /** The first thing a year needs. Saved whole, as half a salary would already move the after-tax rate. */
 function AddSalary({
 	fy,
+	hasRules,
 	hint,
 	saving,
 	onSave,
 }: {
 	fy: string;
+	hasRules: boolean;
 	hint: number;
 	saving: boolean;
 	onSave: (salary: number) => void;
@@ -432,7 +454,9 @@ function AddSalary({
 					Add the salary for {fy}
 				</h2>
 				<p className="text-muted-foreground text-sm">
-					It decides which regime is cheaper.
+					{hasRules
+						? "It decides which regime is cheaper."
+						: `The app doesn't have the tax rules for ${fy} yet. The comparison appears once they are added.`}
 				</p>
 			</div>
 			<div className="rounded-2xl border border-border bg-card p-4">

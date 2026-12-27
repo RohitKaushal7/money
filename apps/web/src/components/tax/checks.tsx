@@ -97,6 +97,13 @@ export function Checks({
 				</div>
 			)}
 			{o?.differences && <Compared o={o} />}
+			{o && !none && !o.differences && !o.figures?.compared && (
+				<p className="text-pretty text-sm">
+					{o.files.itr
+						? `Import the AIS for ${fy} too, to see whether the return agrees with it.`
+						: `Import the return you filed for ${fy}, to see whether it agrees with the AIS.`}
+				</p>
+			)}
 			{o?.figures && (
 				<Payers
 					key={`${o.fy}:${o.personId ?? ME}`}
@@ -170,17 +177,34 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 	// When a row is settled and goes, the keyboard moves to the one that took its place.
 	const at = useRef(0);
 	const total = open.total;
-	const before = useRef(total);
+	/** the list as it stands; settling something changes it, even when the count stays */
+	const list = [
+		...(f?.payers ?? []).flatMap((p) =>
+			p.status === "suggested" || p.status === "unmatched"
+				? [`${p.status}:${p.payer}`]
+				: [],
+		),
+		...(f?.missing ?? []).map((h) => h.id),
+	].join("|");
+	const before = useRef(list);
 	useEffect(() => {
-		if (total < before.current && used.current) {
+		// only when the focus went with the row, or is still in the list
+		const now = document.activeElement;
+		const free = !now || now === document.body || todo.current?.contains(now);
+		if (list !== before.current && used.current && free) {
+			used.current = false;
 			const rows = [
 				...(todo.current?.querySelectorAll<HTMLElement>("[data-item]") ?? []),
 			];
 			const next = rows[Math.min(at.current, rows.length - 1)] ?? head.current;
 			next?.focus({ preventScroll: true });
 		}
-		before.current = total;
-	}, [total]);
+		before.current = list;
+	}, [list]);
+	const using = (row: number) => () => {
+		at.current = row;
+		used.current = true;
+	};
 	if (!f) return null;
 
 	const theirs = all.filter(
@@ -231,10 +255,14 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 							tabIndex={-1}
 							className="font-display font-medium text-2xl outline-none"
 						>
-							{total === 0 ? "All settled" : `${total} to settle`}
+							{total > 0
+								? `${total} to settle`
+								: f.payers.length === 0
+									? "Nothing reported yet"
+									: "All settled"}
 						</h2>
 						<span className="text-muted-foreground text-sm">
-							{upTo ? `AIS up to ${upTo}` : "Nothing reported yet"}
+							{upTo && `AIS up to ${upTo}`}
 						</span>
 					</div>
 					{compared > 0 && (
@@ -263,29 +291,20 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 								size="sm"
 								className="max-md:min-h-11"
 								disabled={settle.busy}
-								onClick={() =>
-									settle.link(suggested.map((p) => ({ p, ids: p.holdingIds })))
-								}
+								onClick={() => {
+									using(0)();
+									settle.link(suggested.map((p) => ({ p, ids: p.holdingIds })));
+								}}
 							>
 								Link all {suggested.length}
 							</Button>
 						</div>
 					)}
-					<ul
-						ref={todo}
-						className="flex flex-col"
-						onClickCapture={(e) => {
-							const row = (e.target as HTMLElement).closest("[data-item]");
-							const rows = [
-								...(todo.current?.querySelectorAll("[data-item]") ?? []),
-							];
-							at.current = Math.max(0, row ? rows.indexOf(row) : 0);
-							used.current = true;
-						}}
-					>
-						{suggested.map((p) => (
+					<ul ref={todo} className="flex flex-col">
+						{suggested.map((p, i) => (
 							<Item
 								key={p.payer}
+								onUse={using(i)}
 								mark="="
 								title={payerTitle(p.payer)}
 								amount={fmt(p.amount)}
@@ -309,9 +328,10 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 								</Act>
 							</Item>
 						))}
-						{unmatched.map((p) => (
+						{unmatched.map((p, i) => (
 							<Item
 								key={p.payer}
+								onUse={using(suggested.length + i)}
 								mark="?"
 								title={payerTitle(p.payer)}
 								amount={fmt(p.amount)}
@@ -340,9 +360,10 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 								</Act>
 							</Item>
 						))}
-						{f.missing.map((h) => (
+						{f.missing.map((h, i) => (
 							<Item
 								key={h.id}
+								onUse={using(suggested.length + unmatched.length + i)}
 								mark="–"
 								title={h.name}
 								says={
@@ -359,7 +380,7 @@ function Payers({ o, personName }: { o: Official; personName: string | null }) {
 					</ul>
 				</div>
 			)}
-			{total === 0 && f.compared !== null && upTo && (
+			{total === 0 && f.compared !== null && f.payers.length > 0 && (
 				<p className="flex items-center gap-2 text-sm">
 					<CircleCheck
 						className="size-5"
@@ -510,6 +531,7 @@ function Item({
 	expected,
 	more,
 	below,
+	onUse,
 	children,
 }: {
 	mark: string;
@@ -521,6 +543,8 @@ function Item({
 	more?: [label: string, act: () => void][];
 	/** the holding picker, in place of the buttons */
 	below?: ReactNode;
+	/** something in it was pressed, its menu included */
+	onUse: () => void;
 	children: ReactNode;
 }) {
 	const { fmt } = useMoney();
@@ -531,6 +555,7 @@ function Item({
 	return (
 		<li
 			data-item
+			onClickCapture={onUse}
 			tabIndex={-1}
 			className="flex gap-3 border-border border-b py-3 outline-none last:border-b-0 focus-visible:bg-secondary/40"
 		>

@@ -159,3 +159,38 @@ export function WhoPicker({
 		</fieldset>
 	);
 }
+
+/** Whose salary and rules the figures rest on, until this year has its own. */
+export function BasisNote({
+	f,
+}: {
+	f: {
+		fy: string;
+		salary: number | null;
+		profileFy: string | null;
+		rulesFy: string;
+	};
+}) {
+	const parts = [
+		f.salary !== null && f.profileFy !== f.fy && `${f.profileFy}'s salary`,
+		f.rulesFy !== f.fy && `${f.rulesFy}'s tax rules`,
+	].filter(Boolean);
+	if (parts.length === 0) return null;
+	return (
+		<p className="text-muted-foreground text-sm">
+			Using {parts.join(" and ")} for now.
+		</p>
+	);
+}
+
+export function AddSalaryLink({ onClick }: { onClick: () => void }) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			className="relative cursor-pointer underline underline-offset-4 after:absolute after:-inset-x-2 after:-inset-y-3"
+		>
+			Add your salary
+		</button>
+	);
+}

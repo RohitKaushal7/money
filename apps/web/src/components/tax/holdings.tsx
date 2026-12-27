@@ -5,12 +5,7 @@ import {
 } from "@money/shared";
 import { Button } from "@money/ui/components/button";
 import { Select } from "@money/ui/components/select";
-import {
-	keepPreviousData,
-	useMutation,
-	useQuery,
-	useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -24,7 +19,7 @@ import { byMaturity, EVERYONE, ME } from "@/lib/tax-page";
 import { roomState, taxedAsOwner, taxGroups } from "@/lib/tax-view";
 import { orpc } from "@/utils/orpc";
 import { AmountBar, Ends, Meter } from "./bars";
-import { Block, Fold, HoldingRow, WhoPicker } from "./parts";
+import { AddSalaryLink, BasisNote, Fold, HoldingRow, WhoPicker } from "./parts";
 import { PersonSection } from "./person-section";
 
 export type HoldingSort = "tax" | "maturing";
@@ -47,6 +42,7 @@ export function Holdings({
 	onTry,
 	adding,
 	onAdding,
+	onAddSalary,
 	openId,
 	onClosed,
 }: {
@@ -57,6 +53,7 @@ export function Holdings({
 	/** whether a new person is being added */
 	adding: boolean;
 	onAdding: (adding: boolean) => void;
+	onAddSalary: () => void;
 	/** a link asking for this holding's editor */
 	openId?: string;
 	onClosed: () => void;
@@ -124,6 +121,7 @@ export function Holdings({
 
 	return (
 		<section className="flex flex-col gap-6">
+			<BasisNote f={f} />
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<WhoPicker
 					options={[
@@ -174,6 +172,8 @@ export function Holdings({
 					<Mine
 						me={me}
 						all={f.people}
+						salaried={f.salary !== null}
+						onAddSalary={onAddSalary}
 						others={others.filter((p) => people.some((x) => x.id === p.id))}
 						trying={trying}
 						onTry={onTry}
@@ -212,6 +212,8 @@ export function Holdings({
 function Mine({
 	me,
 	all,
+	salaried,
+	onAddSalary,
 	others,
 	trying,
 	onTry,
@@ -219,6 +221,9 @@ function Mine({
 }: {
 	me: ForecastPerson;
 	all: ForecastPerson[];
+	/** without a salary the tax can't be known, so the list is of income */
+	salaried: boolean;
+	onAddSalary: () => void;
 	others: ForecastPerson[];
 	trying: Trying;
 	onTry: (change: Partial<Trying>) => void;
@@ -232,7 +237,11 @@ function Mine({
 	const taxable = inPlan.filter((h) => !h.taxFree && h.yearlyIncome !== null);
 	const free = mine.filter((h) => h.taxFree && h.yearlyIncome !== null);
 	const uncounted = me.holdings.filter((h) => !h.countsInPlan);
-	const max = Math.max(0, ...taxable.map((h) => h.tax ?? 0));
+	const outside = uncounted.filter((h) => !h.taxFree && h.yearlyIncome);
+	const amountOf = (h: ForecastHolding) =>
+		(salaried ? h.tax : h.yearlyIncome) ?? 0;
+	const max = Math.max(0, ...[...taxable, ...outside].map(amountOf));
+	const canTry = salaried && others.length > 0;
 	// Only the owner's own can go to someone else; one edited or sold meanwhile drops out of the sum.
 	const movable = new Set(
 		me.holdings.filter((h) => !h.taxFree && h.yearlyIncome).map((h) => h.id),
@@ -250,6 +259,7 @@ function Mine({
 				<TaxRow
 					key={h.id}
 					h={h}
+					amount={amountOf(h)}
 					max={max}
 					owner={
 						h.clubbed
@@ -259,7 +269,7 @@ function Mine({
 							: null
 					}
 					ticked={ticked.includes(h.id)}
-					tickable={others.length > 0}
+					tickable={canTry}
 					onTick={movable.has(h.id) ? () => tick(h.id) : undefined}
 					onOpen={() => onOpen(h.id)}
 				/>
@@ -272,13 +282,21 @@ function Mine({
 			<div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
 				<div className="flex flex-col gap-1">
 					<span className="tnum font-display font-medium text-4xl">
-						{fmt(Math.round(me.tax))}
+						{fmt(Math.round(salaried ? me.tax : me.taxable))}
 					</span>
 					<span className="text-muted-foreground text-sm">
-						tax a year on {fmt(Math.round(me.taxable))} of income
+						{salaried
+							? `tax a year on ${fmt(Math.round(me.taxable))} of income`
+							: "taxable income a year"}
 					</span>
+					{!salaried && (
+						<span className="pt-1 text-sm">
+							<AddSalaryLink onClick={onAddSalary} /> to see what it costs in
+							tax.
+						</span>
+					)}
 				</div>
-				{taxable.length > 1 && (
+				{salaried && taxable.length > 1 && (
 					<Select
 						value={trying.sort}
 						onValueChange={(sort) => onTry({ sort: sort as HoldingSort })}
@@ -297,7 +315,7 @@ function Mine({
 					Nothing you hold pays taxable income yet. Add holdings on the Plan
 					page.
 				</p>
-			) : trying.sort === "maturing" ? (
+			) : trying.sort === "maturing" || !salaried ? (
 				rows(byMaturity(taxable))
 			) : (
 				<div className="flex flex-col">
@@ -319,7 +337,7 @@ function Mine({
 				</div>
 			)}
 
-			{others.length > 0 && (
+			{canTry && (
 				<TryPanel
 					ticked={ticked}
 					people={others}
@@ -329,13 +347,21 @@ function Mine({
 			)}
 
 			{uncounted.length > 0 && (
-				<Block title="Not in your plan" hint="Yours, and still taxed">
-					<ul className="flex flex-col">
-						{uncounted.map((h) => (
-							<HoldingRow key={h.id} h={h} onOpen={() => onOpen(h.id)} />
-						))}
-					</ul>
-				</Block>
+				<Fold
+					title={`${uncounted.length} not in your plan, still taxed as yours`}
+					open={outside.some((h) => ticked.includes(h.id))}
+				>
+					<li>
+						{rows(outside)}
+						<ul>
+							{uncounted
+								.filter((h) => !outside.includes(h))
+								.map((h) => (
+									<HoldingRow key={h.id} h={h} onOpen={() => onOpen(h.id)} />
+								))}
+						</ul>
+					</li>
+				</Fold>
 			)}
 			{free.length > 0 && (
 				<Fold
@@ -392,6 +418,7 @@ function Group({
 
 function TaxRow({
 	h,
+	amount,
 	max,
 	owner,
 	ticked,
@@ -400,6 +427,8 @@ function TaxRow({
 	onOpen,
 }: {
 	h: ForecastHolding;
+	/** what the bar and the figure say */
+	amount: number;
 	max: number;
 	/** whose name it is in, when that isn't the owner's */
 	owner: string | null;
@@ -443,9 +472,9 @@ function TaxRow({
 							.join(" · ") || "no maturity date"}
 					</span>
 				</span>
-				<AmountBar value={h.tax ?? 0} max={max} />
+				<AmountBar value={amount} max={max} />
 				<span className="tnum text-right text-sm">
-					{fmt(Math.round(h.tax ?? 0))}
+					{fmt(Math.round(amount))}
 				</span>
 			</button>
 		</li>
@@ -476,7 +505,6 @@ function TryPanel({
 			},
 		}),
 		enabled: ticked.length > 0 && person?.id != null,
-		placeholderData: keepPreviousData,
 	});
 	if (!person) return null;
 	const picker = people.length > 1 && (
@@ -539,6 +567,17 @@ function TryPanel({
 								: `Costs ${fmt(-saving)} more a year`}
 				</span>
 			</span>
+			{!clubbed && !after && (
+				// the last answer was about someone or something else, so it isn't shown meanwhile
+				<span
+					role={result.isError ? "alert" : undefined}
+					className="min-h-7 text-muted-foreground text-xs"
+				>
+					{result.isError
+						? `This couldn't be worked out: ${result.error.message}`
+						: "Working it out"}
+				</span>
+			)}
 			{clubbed ? (
 				<span className="text-muted-foreground text-xs">
 					{clubbingNote(person.relation)}

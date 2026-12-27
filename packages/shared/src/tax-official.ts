@@ -315,19 +315,29 @@ export interface PaidNote {
 	date: string;
 }
 
-/** Which notes an AIS has caught up with. Each payment in it stands for one note of the same amount. */
+/** Instalments are a quarter apart and often equal, so only a payment from about the same time is the same one. */
+const SAME_PAYMENT_DAYS = 45;
+
+/** Which notes an AIS has caught up with. Each payment in it stands for one note: the same amount, nearest in time. */
 function matchNotes(
 	fy: string,
 	notes: PaidNote[],
 	lines: TaxLine[],
 ): (PaidNote & { inAis: boolean })[] {
-	const listed = lines
-		.filter((l) => l.source === "paid" && l.forFy === fy)
-		.map((l) => Math.round(l.amount));
+	const listed = lines.filter((l) => l.source === "paid" && l.forFy === fy);
 	return notes.map((n) => {
-		const at = listed.indexOf(Math.round(n.amount));
-		if (at >= 0) listed.splice(at, 1);
-		return { ...n, inAis: at >= 0 };
+		// a file that gives no date can only go by the amount
+		const apart = (l: TaxLine) =>
+			l.date === null ? 0 : Math.abs(daysUntil(l.date, n.date));
+		const [same] = listed
+			.filter(
+				(l) =>
+					Math.round(l.amount) === Math.round(n.amount) &&
+					apart(l) <= SAME_PAYMENT_DAYS,
+			)
+			.sort((a, b) => apart(a) - apart(b));
+		if (same) listed.splice(listed.indexOf(same), 1);
+		return { ...n, inAis: same !== undefined };
 	});
 }
 

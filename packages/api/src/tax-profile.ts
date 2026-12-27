@@ -144,7 +144,7 @@ export interface MyTax {
 	inputs: TaxInputs;
 	/** the regime they chose, or null to use the cheaper one */
 	regime: Regime | null;
-	/** null when no salary is saved: then what holdings cost in tax can't really be known */
+	/** null when no salary is saved, or 0: then what holdings cost in tax can't really be known */
 	salary: number | null;
 	profileFy: string | null;
 	rulesFy: string;
@@ -175,7 +175,7 @@ export async function resolveMyTax(
 	return {
 		inputs: toInputs(row, rent),
 		regime: (row?.regimeChoice as Regime | null) ?? null,
-		salary: row?.salaryIncome ?? null,
+		salary: row?.salaryIncome || null,
 		profileFy: row?.fy ?? null,
 		rulesFy,
 		currentFy: current,

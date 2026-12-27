@@ -21,6 +21,7 @@ import {
 import { roomState } from "@/lib/tax-view";
 import { type client, orpc } from "@/utils/orpc";
 import { AmountRow, Ends, Meter, SplitBar } from "./bars";
+import { AddSalaryLink, BasisNote } from "./parts";
 
 type Official = Awaited<ReturnType<typeof client.taxFiles.official>>;
 type Forecast = Awaited<ReturnType<typeof client.tax.forecast>>;
@@ -55,30 +56,18 @@ export function Overview({
 	const forecast = useQuery(orpc.tax.forecast.queryOptions({ input: {} }));
 	const o = official.data;
 	const f = forecast.data;
-	if (official.isPending || forecast.isPending)
-		return <p className="text-muted-foreground text-sm">Loading…</p>;
-	// Each part stands on what it needs, so one that fails leaves the rest.
-	const failed = (what: string, e: Error | null) => (
-		<p
-			role="alert"
-			className="rounded-2xl border border-border border-dashed px-4 py-4 text-sm"
-		>
-			{what} couldn't be loaded{e ? `: ${e.message}` : "."}
-		</p>
-	);
+	// Each part stands on what it needs, so one that is slow or fails leaves the rest.
 	const others = f?.people.filter((p) => p.id !== null) ?? [];
 	return (
 		<div className="flex flex-col gap-8">
-			{f && f.salary !== null && f.profileFy !== fy && (
-				<p className="text-muted-foreground text-sm">
-					Using {f.profileFy}'s salary
-					{f.rulesFy !== fy ? " and tax rules" : ""} for now.
-				</p>
-			)}
+			{f && <BasisNote f={f} />}
 			{o && f ? (
 				<Headline o={o} f={f} today={today} onGo={onGo} onImport={onImport} />
 			) : (
-				failed("What is left to pay", official.error ?? forecast.error)
+				<Missing
+					what="What is left to pay"
+					error={official.error ?? forecast.error}
+				/>
 			)}
 			<div className="grid gap-3 md:grid-cols-2">
 				{f ? (
@@ -86,13 +75,14 @@ export function Overview({
 						<Causes o={o} f={f} onGo={onGo} />
 						<Room
 							people={others}
-							mine={f.people[0]}
+							// without a salary the saving can't be known
+							mine={f.salary === null ? undefined : f.people[0]}
 							today={today}
 							onGo={onGo}
 						/>
 					</>
 				) : (
-					failed("Your holdings", forecast.error)
+					<Missing what="Your holdings" error={forecast.error} />
 				)}
 				{o ? (
 					<Checks
@@ -103,11 +93,23 @@ export function Overview({
 						onImport={onImport}
 					/>
 				) : (
-					failed("The checks", official.error)
+					<Missing what="The checks" error={official.error} />
 				)}
 				<Regime fy={fy} onGo={onGo} />
 			</div>
 		</div>
+	);
+}
+
+/** A part that isn't there: still coming, or failed and saying so. */
+function Missing({ what, error }: { what: string; error: Error | null }) {
+	return (
+		<p
+			role={error ? "alert" : undefined}
+			className={`rounded-2xl border border-border border-dashed px-4 py-4 text-sm ${error ? "" : "text-muted-foreground"}`}
+		>
+			{error ? `${what} couldn't be loaded: ${error.message}` : "Loading…"}
+		</p>
 	);
 }
 
@@ -187,13 +189,7 @@ function Headline({
 				)}
 				{!cover ? (
 					<p className="text-sm">
-						<button
-							type="button"
-							onClick={() => onGo("regime")}
-							className="cursor-pointer underline underline-offset-4"
-						>
-							Add your salary
-						</button>{" "}
+						<AddSalaryLink onClick={() => onGo("regime")} />{" "}
 						{taxable < 1 ? "to be ready" : "to see the tax"}: it decides the
 						rate.
 					</p>
@@ -210,7 +206,20 @@ function Headline({
 						>
 							<FileUp className="size-4" /> Import AIS
 						</Button>
+						{tax >= 1 && !paying && (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => setPaying(true)}
+								className="max-md:min-h-11"
+							>
+								<Check className="size-4" /> I've paid some
+							</Button>
+						)}
 					</div>
+				)}
+				{paying && (
+					<PaidForm fy={o.fy} today={today} onDone={() => setPaying(false)} />
 				)}
 			</section>
 		);
@@ -302,6 +311,21 @@ function Headline({
 				]}
 			/>
 			<PaidNotes notes={cover.notes} />
+			{!o.files.ais && (
+				<div className="flex flex-wrap items-center gap-3">
+					<span className="text-pretty text-sm">
+						Tax already deducted isn't in this. Your AIS has it.
+					</span>
+					<Button
+						type="button"
+						variant="outline"
+						onClick={onImport}
+						className="max-md:min-h-11"
+					>
+						<FileUp className="size-4" /> Import AIS
+					</Button>
+				</div>
+			)}
 			<p className="text-pretty text-muted-foreground text-xs">
 				Of {fmt(Math.round(cover.tax))} tax on income besides your salary
 				{o.files.ais?.reportedTo &&
@@ -555,7 +579,7 @@ function PersonRoom({
 					tone={room.stage === "taxed" ? "uncovered" : "covered"}
 				/>
 				<Ends
-					from={`${fmt(p.taxable)} earned`}
+					from={`${fmt(p.taxable)} a year`}
 					to={
 						room.stage === "clear"
 							? `${fmt(room.left)} left before TDS`
@@ -604,6 +628,19 @@ function Checks({
 			</CardLink>
 		);
 	const upTo = o.files.ais.reportedTo ? dayOf(o.files.ais.reportedTo) : null;
+	// An AIS made early in the year has nobody in it; that isn't agreement.
+	if (open.total === 0 && o.figures?.payers.length === 0)
+		return (
+			<CardLink
+				title="Nothing reported yet"
+				to="Checks"
+				onClick={() => onGo("checks")}
+			>
+				<span className="text-pretty text-muted-foreground text-sm">
+					Your AIS has no payers for {fy} so far. Import a newer one later.
+				</span>
+			</CardLink>
+		);
 	const parts = [
 		open.suggested > 0 && `${open.suggested} to confirm`,
 		open.unmatched > 0 &&
@@ -646,10 +683,14 @@ function TheirOpen({ fy, p }: { fy: string; p: ForecastPerson }) {
 function Regime({ fy, onGo }: { fy: string; onGo: Go }) {
 	const { fmt } = useMoney();
 	const profile = useQuery(orpc.tax.get.queryOptions({ input: { fy } })).data;
-	const c = useQuery({
+	const hasRules = fy in TAX_YEARS;
+	const compute = useQuery({
 		...orpc.tax.compute.queryOptions({ input: { fy } }),
-		enabled: fy in TAX_YEARS,
-	}).data;
+		enabled: hasRules,
+	});
+	const c = compute.data;
+	if (hasRules && !c)
+		return <Missing what="Old vs new" error={compute.error} />;
 	// Without this year's salary, or its rules, there is nothing to compare.
 	if (!c?.salarySaved) return null;
 	const pinned = profile?.regimeChoice;
@@ -666,6 +707,8 @@ function Regime({ fy, onGo }: { fy: string; onGo: Go }) {
 		>
 			<span className="text-pretty text-muted-foreground text-sm">
 				{c.saving >= 1 && `It saves ${fmt(Math.round(c.saving))} this year.`}
+				{c.otherIncome.from === "typed" &&
+					" That's with the other income you typed there."}
 				{pinned && ` You chose the ${pinned} one.`}
 			</span>
 		</CardLink>

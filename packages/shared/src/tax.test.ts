@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	allowedDeductions,
 	breakevenDeduction,
 	compareRegimes,
 	computeRegime,
@@ -332,4 +333,16 @@ describe("marginalRate where the 87A rebate wipes the tax", () => {
 			marginalRate(base({ salary: 1_500_000 }), "new", "FY2026-27"),
 		).toBeCloseTo(0.156, 6);
 	});
+});
+
+test("allowedDeductions counts what the old regime lets through, limits applied", () => {
+	expect(
+		allowedDeductions({
+			s80c: 400_000,
+			s80d: 25_000,
+			s80tta: 12_000,
+			s80dd: 125_000,
+			hra: 60_000,
+		}),
+	).toBe(370_000);
 });

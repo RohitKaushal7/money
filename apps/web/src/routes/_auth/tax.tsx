@@ -98,7 +98,11 @@ function TaxPage() {
 				toWhom: at.toWhom ?? null,
 				sort: at.sort ?? "tax",
 			});
-		move(() => ({ tab: to, fy, who: at?.who ?? ME }));
+		move(() => ({
+			tab: to,
+			fy: fy === thisFy ? undefined : fy,
+			who: at?.who ?? ME,
+		}));
 	};
 
 	const mine = useQuery(
@@ -106,8 +110,11 @@ function TaxPage() {
 	).data;
 	const openImport = () => setImporting(true);
 	return (
-		// The scroll padding keeps a focused field clear of the pinned result on a phone.
-		<main ref={pane} className="h-full overflow-y-auto max-md:scroll-pb-28">
+		// The scroll padding keeps what has the focus clear of whatever is pinned to the foot of the page.
+		<main
+			ref={pane}
+			className={`h-full overflow-y-auto ${tab === "holdings" && trying.ticked.length > 0 ? "scroll-pb-52" : "max-md:scroll-pb-28"}`}
+		>
 			<div className="mx-auto flex max-w-5xl flex-col gap-8 px-5 py-10 max-md:gap-6 max-md:px-4 max-md:pt-6 max-md:pb-6 sm:px-8 sm:py-14">
 				<header className="flex items-center justify-between gap-3">
 					<h1 className="font-display font-medium text-3xl tracking-tight">
@@ -152,6 +159,7 @@ function TaxPage() {
 						onTry={(change) => setTrying((t) => ({ ...t, ...change }))}
 						adding={adding}
 						onAdding={setAdding}
+						onAddSalary={() => move((now) => ({ ...now, tab: "regime" }))}
 						openId={search.holding}
 						onClosed={onClosed}
 					/>

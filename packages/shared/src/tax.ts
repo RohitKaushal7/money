@@ -183,6 +183,17 @@ export function surcharge(input: {
 	return nonCgTax * rate + input.cgTax * cgCapped;
 }
 
+/** What the old regime lets off a salary, with its limits applied. */
+export function allowedDeductions(d: Deductions): number {
+	return (
+		Math.min(d.s80c, 150_000) +
+		d.s80d +
+		Math.min(d.s80tta, 10_000) +
+		d.s80dd +
+		d.hra
+	);
+}
+
 /**
  * The full per-regime waterfall: gross → deductions → ordinary slab tax → CG at special rates → 87A rebate
  * (ordinary only) → surcharge (+ marginal relief) → 4% cess. Deductions apply only under the old regime.
@@ -210,13 +221,7 @@ export function computeRegime(
 		cg.otherLtcg;
 
 	const d = inputs.deductions;
-	const deductions = ref.allowsDeductions
-		? Math.min(d.s80c, 150_000) +
-			d.s80d +
-			Math.min(d.s80tta, 10_000) +
-			d.s80dd +
-			d.hra
-		: 0;
+	const deductions = ref.allowsDeductions ? allowedDeductions(d) : 0;
 
 	const ordinaryTaxable = Math.max(
 		0,

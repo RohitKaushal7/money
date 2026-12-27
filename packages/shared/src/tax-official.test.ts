@@ -553,6 +553,7 @@ describe("stillToCover", () => {
 				category: null,
 				payer: "",
 				payerId: null,
+				date: "2026-12-14",
 				forFy,
 				amount,
 			});
@@ -572,6 +573,23 @@ describe("stillToCover", () => {
 			expect(paid([listed(500), listed(500)], two)).toEqual([
 				1000,
 				[true, true],
+			]);
+		});
+		test("an equal instalment from another quarter is another payment", () => {
+			const june = { ...listed(500), date: "2026-06-14" };
+			expect(paid([june], [note("1", 500)])).toEqual([1000, [false]]);
+			// each finds its own, whichever was noted first
+			const december = { ...listed(500), date: "2026-12-12" };
+			expect(
+				paid(
+					[june, december],
+					[note("1", 500), { ...note("2", 500), date: "2026-06-15" }],
+				),
+			).toEqual([1000, [true, true]]);
+			// a file that gives no date can only go by the amount
+			expect(paid([{ ...listed(500), date: null }], [note("1", 500)])).toEqual([
+				500,
+				[true],
 			]);
 		});
 		test("a payment for another year isn't this one", () => {

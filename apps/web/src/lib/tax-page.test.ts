@@ -93,7 +93,7 @@ describe("whenToPay", () => {
 	test("late, small and nothing", () => {
 		expect(when(10000, "2027-03-16")).toEqual({
 			tone: "late",
-			text: "Was due 15 March. Pay it before 31 March to keep interest down.",
+			text: "Was due 15 March. Pay it by 31 March to keep interest down.",
 		});
 		expect(when(9999, "2027-03-16")).toEqual({
 			tone: "small",
