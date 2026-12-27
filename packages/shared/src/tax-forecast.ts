@@ -76,6 +76,32 @@ export interface TaxForecast {
 	wholeTax: number;
 }
 
+/** A holding's taxable-or-not income over a full year; null when it has none to forecast. */
+export function forecastIncome(inv: Investment, today: string): number | null {
+	return inv.incomeClass === "income" && isLive(inv, today)
+		? monthlyReturn(inv) * 12
+		: null;
+}
+
+/**
+ * What `taxable` other income costs the owner on top of the salary and gains, under one regime: `added` is its own
+ * share, `whole` the entire tax.
+ */
+export function addedTax(
+	me: { inputs: TaxInputs; regime: Regime | null },
+	taxable: number,
+	rulesFy: string,
+): { added: number; whole: number } {
+	const earning = { ...me.inputs, otherIncome: taxable };
+	const regime = me.regime ?? compareRegimes(earning, rulesFy).recommended;
+	const whole = computeRegime(earning, regime, rulesFy).totalTax;
+	const without = { ...earning, otherIncome: 0 };
+	return {
+		added: whole - computeRegime(without, regime, rulesFy).totalTax,
+		whole,
+	};
+}
+
 /** The age from which Form 121 needs only that no tax is due. */
 const SENIOR_AGE = 60;
 
@@ -104,10 +130,7 @@ export function taxForecast(input: {
 	const rows = holdings.map((inv) => ({
 		inv,
 		payer: taxedAs(inv, people),
-		income:
-			inv.incomeClass === "income" && isLive(inv, today)
-				? monthlyReturn(inv) * 12
-				: null,
+		income: forecastIncome(inv, today),
 	}));
 	const incomeOf = (payer: string | null, taxFree: boolean) =>
 		rows.reduce(
@@ -136,16 +159,7 @@ export function taxForecast(input: {
 			);
 			return { added: totalTax, whole: totalTax };
 		}
-		// What the holdings add on top of the salary and gains, under one regime.
-		const earning = { ...input.me.inputs, otherIncome: taxable };
-		const regime =
-			input.me.regime ?? compareRegimes(earning, rulesFy).recommended;
-		const whole = computeRegime(earning, regime, rulesFy).totalTax;
-		const without = { ...earning, otherIncome: 0 };
-		return {
-			added: whole - computeRegime(without, regime, rulesFy).totalTax,
-			whole,
-		};
+		return addedTax(input.me, taxable, rulesFy);
 	};
 
 	const known = new Set(people.map((p) => p.id));

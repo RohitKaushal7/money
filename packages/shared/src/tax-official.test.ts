@@ -1,0 +1,500 @@
+import { describe, expect, test } from "bun:test";
+import type { Person } from "./people";
+import { ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
+import type { ItrFigures, TaxLine } from "./tax-files";
+import {
+	compareReturn,
+	officialFigures,
+	type PayerLink,
+	stillToCover,
+} from "./tax-official";
+import type { Investment } from "./types";
+
+const line = (o: Partial<TaxLine>): TaxLine => ({
+	source: "tds",
+	category: "interest",
+	label: null,
+	payer: "ALPHA FINANCE LIMITED",
+	payerId: "ABCD01234E",
+	amount: 0,
+	tds: 0,
+	date: "2026-09-30",
+	forFy: null,
+	...o,
+});
+/** ₹1,000 a month unless told otherwise */
+const holding = (o: Partial<Investment> = {}): Investment => ({
+	id: "1",
+	name: "Alpha",
+	type: "bond",
+	incomeClass: "income",
+	valuationSource: "manual",
+	isPassiveIncomeSource: true,
+	active: true,
+	principal: 100000,
+	currentValue: 100000,
+	annualRate: 0.12,
+	...o,
+});
+const link = (o: Partial<PayerLink> = {}): PayerLink => ({
+	id: "9",
+	payer: "OMEGA LIMITED",
+	names: ["OMEGA"],
+	tans: ["OMEG01234E"],
+	holdingIds: [],
+	ignored: null,
+	...o,
+});
+const omega = (o: Partial<TaxLine> = {}) =>
+	line({
+		payer: "OMEGA LIMITED",
+		payerId: "OMEG01234E",
+		amount: 600,
+		tds: 60,
+		...o,
+	});
+
+const figures = (o: Partial<Parameters<typeof officialFigures>[0]> = {}) =>
+	officialFigures({
+		fy: "FY2026-27",
+		personId: null,
+		today: "2026-12-27",
+		ais: {
+			lines: [line({ amount: 6000, tds: 600 })],
+			reportedTo: "2026-09-30",
+		},
+		hasReturn: false,
+		links: [],
+		investments: [holding()],
+		fine: [],
+		...o,
+	});
+const withLines = (lines: TaxLine[], o = {}) =>
+	figures({ ais: { lines, reportedTo: "2026-09-30" }, ...o });
+
+describe("payers against holdings", () => {
+	test("suggested by name, linked once confirmed", () => {
+		expect(figures().payers).toMatchObject([
+			{ status: "suggested", holdingIds: ["1"], link: null },
+		]);
+		const confirmed = link({
+			names: ["ALPHA FINANCE"],
+			tans: [],
+			holdingIds: ["1"],
+		});
+		expect(figures({ links: [confirmed] }).payers[0]).toMatchObject({
+			status: "linked",
+			holdingIds: ["1"],
+		});
+	});
+
+	test("a link is found by any TAN, then by name", () => {
+		const byTan = link({ holdingIds: ["1"] });
+		expect(
+			withLines([omega({ payer: "OMEGA RENAMED" })], { links: [byTan] })
+				.payers[0]?.status,
+		).toBe("linked");
+		expect(
+			withLines([omega({ payerId: "NEWT01234E", payer: "OMEGA LTD" })], {
+				links: [byTan],
+			}).payers[0]?.status,
+		).toBe("linked");
+	});
+
+	test("ignored, unmatched, and what isn't interest", () => {
+		const r = withLines(
+			[
+				omega(),
+				line({ payer: "SIGMA", payerId: "SIGM01234E", amount: 5 }),
+				line({
+					payer: "A MILL",
+					payerId: "MILL01234E",
+					category: "dividend",
+					amount: 4,
+				}),
+				line({
+					payer: "EMPLOYER",
+					payerId: "EMPL01234E",
+					category: "salary",
+					amount: 90000,
+					tds: 9000,
+				}),
+			],
+			{ links: [link({ ignored: "gone" })] },
+		);
+		expect(r.payers.map((p) => [p.payer, p.status])).toEqual([
+			["EMPLOYER", "not_compared"],
+			["OMEGA LIMITED", "ignored"],
+			["SIGMA", "unmatched"],
+			["A MILL", "not_compared"],
+		]);
+		expect(r).toMatchObject({
+			interest: 605,
+			tds: 60,
+			salary: { amount: 90000, tds: 9000 },
+		});
+	});
+
+	test("a link to a holding that is gone is no link", () => {
+		expect(
+			withLines([omega()], { links: [link({ holdingIds: ["77"] })] }).payers[0]
+				?.status,
+		).toBe("unmatched");
+	});
+
+	test("growth, tax-free and other people's holdings are never candidates", () => {
+		for (const o of [
+			{ incomeClass: "growth" as const },
+			{ taxFree: true },
+			{ ownerId: "5" },
+			{ active: false },
+		])
+			expect(figures({ investments: [holding(o)] })).toMatchObject({
+				payers: [{ status: "unmatched" }],
+				missing: [],
+			});
+		expect(
+			figures({ investments: [holding({ ownerId: "5" })], personId: "5" })
+				.payers[0]?.status,
+		).toBe("suggested");
+	});
+
+	test("amounts are only worth a check past double or half of what today's rate gives", () => {
+		// six months at ₹1,000
+		for (const [amount, check] of [
+			[11900, false],
+			[12100, true],
+			[3100, false],
+			[2900, true],
+		] as const)
+			expect(withLines([line({ amount })]).payers[0]).toMatchObject({
+				worthACheck: check,
+			});
+		expect(Math.round((figures().payers[0]?.expected ?? 0) / 100)).toBe(60);
+	});
+
+	test("expected starts with the holding", () => {
+		const r = figures({ investments: [holding({ startDate: "2026-09-01" })] });
+		expect(Math.round((r.payers[0]?.expected ?? 0) / 100)).toBe(10);
+	});
+});
+
+describe("holdings the AIS doesn't have", () => {
+	const missing = (h: Partial<Investment>, o = {}) =>
+		figures({ investments: [holding({ id: "2", name: "Zeta", ...h })], ...o });
+	test("a bond is listed, unless it is newer than the file or marked fine", () => {
+		expect(missing({}).missing).toEqual([{ id: "2", name: "Zeta" }]);
+		expect(missing({ startDate: "2026-10-05" }).missing).toEqual([]);
+		expect(missing({}, { fine: ["2"] }).missing).toEqual([]);
+	});
+	test("a payer's holding isn't missing, suggested or linked", () => {
+		expect(figures().missing).toEqual([]);
+		expect(
+			withLines([omega()], { links: [link({ holdingIds: ["1"] })] }).missing,
+		).toEqual([]);
+	});
+	test("a bank's interest comes after March, and only from July can it be missing", () => {
+		for (const type of ["fd", "savings"] as const) {
+			expect(missing({ type })).toMatchObject({ missing: [], bankLater: true });
+			expect(missing({ type }, { today: "2027-06-30" })).toMatchObject({
+				missing: [],
+				bankLater: true,
+			});
+			expect(missing({ type }, { today: "2027-07-01" })).toMatchObject({
+				missing: [{ id: "2" }],
+				bankLater: false,
+			});
+		}
+	});
+	test("other kinds of holding aren't expected in it", () => {
+		expect(missing({ type: "other" })).toMatchObject({
+			missing: [],
+			bankLater: false,
+		});
+	});
+	test("with nothing reported yet, nothing is missing", () => {
+		expect(
+			missing({}, { ais: { lines: [], reportedTo: null } }).missing,
+		).toEqual([]);
+		expect(missing({}, { ais: null }).missing).toEqual([]);
+	});
+});
+
+test("which years are compared with holdings", () => {
+	const at = (today: string, hasReturn = false) =>
+		figures({ today, hasReturn }).compared;
+	expect(at("2027-03-31")).toBe("current");
+	expect(at("2027-04-01")).toBe("just_ended");
+	expect(at("2027-12-31")).toBe("just_ended");
+	expect(at("2028-01-01")).toBeNull();
+	expect(at("2027-08-01", true)).toBeNull();
+	expect(at("2027-03-01", true)).toBe("current");
+	expect(figures({ today: "2028-01-01" })).toMatchObject({
+		payers: [{ status: "not_compared" }],
+		missing: [],
+	});
+});
+
+test("just after the year, a bond that matured during it still counts as held", () => {
+	const matured = [holding({ maturityDate: "2026-12-01" })];
+	expect(
+		figures({ investments: matured, today: "2027-06-01" }).payers[0]?.status,
+	).toBe("suggested");
+	expect(
+		figures({ investments: matured, today: "2026-12-27" }).payers[0]?.status,
+	).toBe("unmatched");
+});
+
+test("tax paid counts for the year it is for", () => {
+	const paid = (forFy: string, amount: number) =>
+		line({
+			source: "paid",
+			category: null,
+			payer: "",
+			payerId: null,
+			forFy,
+			amount,
+		});
+	expect(withLines([paid("FY2025-26", 900), paid("FY2026-27", 50)]).paid).toBe(
+		50,
+	);
+});
+
+describe("stillToCover", () => {
+	// ₹30L salary: every extra rupee is taxed at 30% and 4% cess
+	const me = {
+		inputs: {
+			salary: 3_000_000,
+			otherIncome: 0,
+			capitalGains: ZERO_CG,
+			deductions: ZERO_DEDUCTIONS,
+		},
+		regime: "new" as const,
+	};
+	const cover = (
+		lines: TaxLine[],
+		o: {
+			links?: PayerLink[];
+			investments?: Investment[];
+			people?: Person[];
+			more?: { personId: string; lines: TaxLine[]; links: PayerLink[] }[];
+		} = {},
+	) =>
+		stillToCover({
+			fy: "FY2026-27",
+			today: "2026-12-27",
+			me,
+			rulesFy: "FY2026-27",
+			investments: o.investments ?? [holding()],
+			people: o.people ?? [],
+			files: [
+				{ personId: null, lines, links: o.links ?? [] },
+				...(o.more ?? []),
+			],
+		});
+	const at = (income: number) => income * 0.312;
+
+	test("a year of what is held, less what was taken on it", () => {
+		const r = cover([line({ amount: 6000, tds: 600 })]);
+		expect(r.income).toBe(12000);
+		expect(r.tax).toBeCloseTo(at(12000), 2);
+		expect(r).toMatchObject({ taken: 600, paid: 0 });
+		expect(r.left).toBeCloseTo(at(12000) - 600, 2);
+	});
+
+	test("income from a payer that isn't held any more adds its tax too", () => {
+		for (const links of [
+			[],
+			[link({ ignored: "gone" })],
+			[link({ ignored: "other" })],
+			[link({ holdingIds: ["77"] })],
+		])
+			expect(cover([omega()], { links })).toMatchObject({
+				income: 12600,
+				taken: 60,
+			});
+	});
+
+	test("linked to a holding that has matured, it still adds", () => {
+		const investments = [
+			holding(),
+			holding({ id: "3", name: "Done", maturityDate: "2026-08-01" }),
+		];
+		expect(
+			cover([omega()], { investments, links: [link({ holdingIds: ["3"] })] }),
+		).toMatchObject({ income: 12600 });
+	});
+
+	test("not mine adds neither the income nor the tax taken", () => {
+		expect(
+			cover([omega()], { links: [link({ ignored: "not_mine" })] }),
+		).toMatchObject({ income: 12000, taken: 0 });
+	});
+
+	test("dividends and the like add; the salary and its tax stay out; tax collected is credit", () => {
+		expect(
+			cover([
+				line({
+					category: "dividend",
+					payer: "A MILL",
+					payerId: "MILL01234E",
+					amount: 1000,
+				}),
+				line({
+					category: "salary",
+					payer: "EMPLOYER",
+					payerId: "EMPL01234E",
+					amount: 900000,
+					tds: 90000,
+				}),
+				line({
+					source: "tcs",
+					category: "tcs",
+					payer: "A SHOP",
+					payerId: "SHOP01234E",
+					tds: 40,
+				}),
+			]),
+		).toMatchObject({ income: 13000, taken: 40 });
+	});
+
+	test("a held payer's dividends still add on top of its interest", () => {
+		expect(
+			cover([
+				line({ amount: 6000, tds: 600 }),
+				line({ category: "dividend", amount: 100 }),
+			]),
+		).toMatchObject({ income: 12100, taken: 600 });
+	});
+
+	test("in a spouse's name but taxed as the owner's: their file's tax counts here", () => {
+		const people: Person[] = [
+			{ id: "5", name: "Asha", relation: "spouse" },
+			{ id: "6", name: "Meera", relation: "parent" },
+		];
+		const investments = [
+			holding({ ownerId: "5", countsInPlan: true }),
+			holding({ id: "2", name: "Zeta", ownerId: "6" }),
+		];
+		const more = [
+			{ personId: "5", lines: [line({ amount: 6000, tds: 600 })], links: [] },
+			{
+				personId: "6",
+				lines: [
+					line({
+						payer: "ZETA",
+						payerId: "ZETA01234E",
+						amount: 6000,
+						tds: 500,
+					}),
+				],
+				links: [],
+			},
+		];
+		expect(cover([], { people, investments, more })).toMatchObject({
+			income: 12000,
+			taken: 600,
+		});
+	});
+
+	test("tax paid for this year comes off, and it never goes below nothing", () => {
+		const paid = line({
+			source: "paid",
+			category: null,
+			payer: "",
+			payerId: null,
+			forFy: "FY2026-27",
+			amount: 99999,
+		});
+		expect(cover([paid])).toMatchObject({ paid: 99999, left: 0 });
+	});
+});
+
+describe("compareReturn", () => {
+	const filed = (
+		o: Partial<ItrFigures> = {},
+		claims: [tan: string, tds: number][] = [],
+	) => ({
+		figures: {
+			totalIncome: 0,
+			salary: 0,
+			interest: 0,
+			dividends: 0,
+			tax: 0,
+			interestCharged: 0,
+			tds: 0,
+			taxPaid: 0,
+			balance: 0,
+			regime: "new" as const,
+			...o,
+		},
+		lines: claims.map(([payerId, tds]) =>
+			line({ source: "claimed", category: null, payer: "", payerId, tds }),
+		),
+	});
+
+	test("TDS payer by payer, past a rupee", () => {
+		const reported = [
+			line({ tds: 654 }),
+			omega({ tds: 100 }),
+			line({ payer: "SIGMA", payerId: "SIGM01234E", tds: 30 }),
+		];
+		expect(
+			compareReturn(
+				reported,
+				filed({}, [
+					["ABCD01234E", 750],
+					["OMEG01234E", 101],
+					["GONE01234E", 9],
+				]),
+			).tds,
+		).toEqual([
+			{
+				payer: "ALPHA FINANCE LIMITED",
+				tan: "ABCD01234E",
+				claimed: 750,
+				reported: 654,
+			},
+			{ payer: "SIGMA", tan: "SIGM01234E", claimed: 0, reported: 30 },
+			{ payer: null, tan: "GONE01234E", claimed: 9, reported: 0 },
+		]);
+	});
+
+	test("income by kind, past a hundred, counted once", () => {
+		const reported = [
+			line({
+				category: "salary",
+				payer: "EMPLOYER",
+				payerId: "EMPL01234E",
+				amount: 1000,
+			}),
+			line({ category: "deposit", amount: 200 }),
+			line({
+				source: "reported",
+				category: "deposit",
+				payerId: null,
+				amount: 5000,
+			}),
+			line({
+				category: "dividend",
+				payer: "A MILL",
+				payerId: "MILL01234E",
+				amount: 90,
+			}),
+			line({
+				category: "commission",
+				payer: "AGENT",
+				payerId: "AGEN01234E",
+				amount: 700,
+			}),
+		];
+		const r = compareReturn(
+			reported,
+			filed({ salary: 1000, interest: 5700, dividends: 0 }),
+		);
+		expect(r.income).toEqual([
+			{ kind: "interest", filed: 5700, reported: 5000 },
+		]);
+		expect(r.commission).toBe(700);
+	});
+});

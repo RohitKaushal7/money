@@ -23,6 +23,7 @@
  * - `spending-insights` — the window summarised: typical month, rolling level, partial-month, YoY.
  * - `tax-files` — the few lines worth keeping of an AIS or a filed return (ADR-0021).
  * - `tax-forecast` — what each holding costs in tax a year, person by person (ADR-0019).
+ * - `tax-official` — what the tax department has, next to the holdings and a filed return (ADR-0021).
  * - `tax-payers` — who paid what, one payer at a time.
  * - `statements` — the generic CSV importer mapping contract (spec 2026-07-21).
  */
@@ -56,6 +57,7 @@ export * from "./statements";
 export * from "./tax";
 export * from "./tax-files";
 export * from "./tax-forecast";
+export * from "./tax-official";
 export * from "./tax-payers";
 export * from "./tax-reference";
 export * from "./types";
