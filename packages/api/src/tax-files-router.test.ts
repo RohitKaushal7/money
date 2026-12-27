@@ -517,6 +517,88 @@ describe("tax the owner says they paid", () => {
 	});
 });
 
+describe("what is left to pay on filing", () => {
+	const LAST = "FY2025-26";
+	const salary = (cut: string) =>
+		tds(
+			"SAL",
+			"TDS-192",
+			"EMPLOYER LIMITED",
+			"EMPL01234E",
+			[["31/03/2026", "30,00,000", cut]],
+			"Salary",
+		);
+	const last = (o: Partial<AisFile> = {}, cut = "4,00,000"): AisFile => ({
+		...aisFile({
+			year: "2025-26",
+			label: "Financial Year",
+			tds: [salary(cut)],
+		}),
+		fileDate: "2026-07-02",
+		...o,
+	});
+	const filing = async (file: AisFile) => {
+		await client.taxFiles.save({ file, personId: null });
+		return (await client.taxFiles.official({ fy: LAST })).filing;
+	};
+
+	test("tax on the AIS's income, less what was taken and paid", async () => {
+		const before = await filing(last());
+		expect(before).toMatchObject({
+			salary: 3_000_000,
+			taken: 400_000,
+			paid: 0,
+			banksIn: true,
+		});
+		expect(before?.left).toBe((before?.tax ?? 0) - 400_000);
+		// tax for a year is mostly paid after it ends
+		await client.taxFiles.addPayment({
+			fy: LAST,
+			amount: 5000,
+			date: "2026-07-10",
+		});
+		const { filing: after } = await client.taxFiles.official({ fy: LAST });
+		expect(after).toMatchObject({ paid: 5000, notes: [{ inAis: false }] });
+		expect(after?.left).toBe((before?.left ?? 0) - 5000);
+	});
+
+	test("that year's own regime and gains, not this year's", async () => {
+		await client.tax.upsert({ fy: FY, regimeChoice: "old", salaryIncome: 1 });
+		expect((await filing(last()))?.regime).toBe("new");
+		await client.tax.upsert({ fy: LAST, regimeChoice: "old" });
+		expect((await filing(last()))?.regime).toBe("old");
+	});
+
+	test("made before July, it says the banks may be missing", async () => {
+		expect(await filing(last({ fileDate: "2026-05-02" }))).toMatchObject({
+			banksIn: false,
+		});
+	});
+
+	test("none for an AIS that stops early or has no salary, once filed, this year, or for someone else", async () => {
+		const early = { fileDate: "2026-05-02", reportedTo: "2025-12-31" };
+		expect(await filing(last(early))).toBeNull();
+		expect(await filing({ ...last(), lines: [] })).toBeNull();
+		expect(await filing(last())).not.toBeNull();
+		await client.taxFiles.save({ file: itrFile() });
+		expect(await filing(last())).toBeNull();
+		await client.taxFiles.save({
+			file: aisFile({ tds: [alpha()] }),
+			personId: null,
+		});
+		expect((await official()).filing).toBeNull();
+		const mum = await client.people.add({ name: "Meera", relation: "parent" });
+		expect(
+			(
+				await client.taxFiles.official({
+					fy: LAST,
+					personId: Number(mum.id),
+				})
+			).filing,
+		).toBeNull();
+	});
+});
+
 describe("one figure for the year's other income", () => {
 	const compute = () => client.tax.compute({ fy: FY });
 

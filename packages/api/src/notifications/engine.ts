@@ -22,6 +22,7 @@ import { appDbFor, controlDb } from "../db";
 import { toInvestment } from "../holdings";
 import { listPeople } from "../routers/people";
 import { listRecurring } from "../routers/plan";
+import { loadReminderTax } from "./tax";
 
 export const KEY_ENABLED = "notifications.enabled";
 export const KEY_PREFS = "notifications.prefs";
@@ -85,15 +86,15 @@ export async function gatherInputs(
 	today: string,
 ): Promise<ReminderInputs> {
 	const appDb = appDbFor(uid);
-	const [recurring, invRows, valuations, people, { cards }] = await Promise.all(
-		[
+	const [recurring, invRows, valuations, people, { cards }, tax] =
+		await Promise.all([
 			listRecurring(appDb),
 			appDb.select().from(investments),
 			appDb.select().from(investmentValuationsManual),
 			listPeople(appDb),
 			loadCards(appDb, controlDb(), today),
-		],
-	);
+			loadReminderTax({ appDb, controlDb: controlDb(), uid }, today),
+		]);
 	const nameOf = new Map(people.map((p) => [p.id, p.name]));
 	const newestValued = new Map<string, string>();
 	for (const v of valuations) {
@@ -134,6 +135,7 @@ export async function gatherInputs(
 		investments: invs,
 		newestTxnDate,
 		cards: cards.filter((c) => !c.closedOn).map(toReminderCard),
+		tax,
 	};
 }
 

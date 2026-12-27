@@ -3,6 +3,7 @@ import type { Person } from "./people";
 import { computeRegime, ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
 import type { ItrFigures, TaxLine } from "./tax-files";
 import {
+	aisReach,
 	compareReturn,
 	leftOnFiling,
 	officialFigures,
@@ -612,6 +613,18 @@ describe("stillToCover", () => {
 		});
 		expect(cover([paid])).toMatchObject({ paid: 99999, left: 0 });
 	});
+});
+
+test("how much of a year an AIS can speak for", () => {
+	const reach = (reportedTo: string | null, fileDate: string | null) =>
+		aisReach("FY2025-26", { reportedTo, fileDate });
+	expect(reach("2026-03-31", "2026-07-01")).toBe("whole");
+	// by July everyone has reported, whenever they last paid
+	expect(reach("2026-02-10", "2026-07-01")).toBe("whole");
+	expect(reach("2026-03-31", "2026-06-30")).toBe("to_march");
+	expect(reach("2026-03-31", null)).toBe("to_march");
+	expect(reach("2026-03-30", "2026-06-30")).toBe("part");
+	expect(reach(null, null)).toBe("part");
 });
 
 describe("leftOnFiling", () => {

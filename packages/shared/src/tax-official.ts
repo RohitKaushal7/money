@@ -110,6 +110,16 @@ function yearOf(fy: string) {
 	};
 }
 
+/** How far an AIS can speak for its year: all of it, to 31 March with the banks still to report, or part. */
+export function aisReach(
+	fy: string,
+	ais: { reportedTo: string | null; fileDate: string | null },
+): "whole" | "to_march" | "part" {
+	const { end, complete } = yearOf(fy);
+	if ((ais.fileDate ?? "") >= complete) return "whole";
+	return (ais.reportedTo ?? "") >= end ? "to_march" : "part";
+}
+
 export function findLink(
 	payer: Pick<ReportedPayer, "names" | "tans">,
 	links: PayerLink[],
@@ -171,7 +181,7 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 	);
 	// How far the file can speak for. That goes by when it was made, not by today: last December's file still knows
 	// nothing of March.
-	const complete = (ais?.fileDate ?? "") >= year.complete;
+	const complete = ais !== null && aisReach(input.fy, ais) === "whole";
 	const until = complete ? year.end : (ais?.reportedTo ?? null);
 	const expectedOf = (ids: string[]): number | null => {
 		if (until === null) return null;

@@ -9,10 +9,13 @@ import {
 } from "@money/db";
 import {
 	type AisFile,
+	aisReach,
 	compareReturn,
 	fyLabelForDate,
 	type ItrFigures,
 	type ItrFile,
+	type LeftOnFiling,
+	leftOnFiling,
 	maskPan,
 	type OfficialFigures,
 	officialFigures,
@@ -23,6 +26,7 @@ import {
 	type StillToCover,
 	samePayer,
 	stillToCover,
+	TAX_YEARS,
 	type TaxLine,
 	taxedAs,
 } from "@money/shared";
@@ -33,7 +37,7 @@ import { investmentToInr, listInvestments } from "./holdings";
 import { OWNER_PAN_KEY } from "./owner-pan";
 import { loadRates } from "./routers/currency";
 import { listPeople } from "./routers/people";
-import { resolveMyTax } from "./tax-profile";
+import { loadYearTax, resolveMyTax } from "./tax-profile";
 
 /**
  * The tax department's figures as the owner imported them (ADR-0021): whose file one is, keeping it, and what it
@@ -346,6 +350,12 @@ export interface Official {
 	unread: AisFile["unread"];
 	/** the owner's, this year, once a salary is saved; without an AIS nothing counts as taken yet */
 	cover: StillToCover | null;
+	/**
+	 * the owner's, for a year that has ended and has no return yet: what filing it would leave to pay, before
+	 * interest for paying late. Null without an AIS that reaches the year's end. `banksIn` false = made before July,
+	 * when banks have reported
+	 */
+	filing: (LeftOnFiling & { banksIn: boolean }) | null;
 	/** some of what is in this person's name is taxed as the owner's */
 	clubbed: boolean;
 	returned: ItrFigures | null;
@@ -357,6 +367,7 @@ export async function loadOfficial(
 	context: { appDb: AppDb; controlDb: ControlDb; uid: string },
 	fy: string,
 	personId: PersonId,
+	today: string = istToday(),
 ): Promise<Official> {
 	const { appDb } = context;
 	const [infos, rows, payers, holdings, everyone, rates, fine, notes] =
@@ -381,7 +392,6 @@ export async function loadOfficial(
 		)
 		.orderBy(asc(taxLines.id));
 	const investments = holdings.map((i) => investmentToInr(i, rates));
-	const today = istToday();
 	const linesOf = (id: number): TaxLine[] =>
 		stored
 			.filter((l) => l.fileId === id)
@@ -400,8 +410,13 @@ export async function loadOfficial(
 		| undefined;
 	const returned = (itr?.summary as ItrFigures | undefined) ?? null;
 
+	const current = fyLabelForDate(today);
+	const paidNotes = notes
+		.filter((n) => n.fy === fy)
+		.map(({ id, amount, date }) => ({ id: String(id), amount, date }));
+
 	let cover: StillToCover | null = null;
-	if (personId === null && fy === fyLabelForDate(today)) {
+	if (personId === null && fy === current) {
 		const my = await resolveMyTax(appDb, context.uid, fy);
 		if (my.salary !== null)
 			cover = stillToCover({
@@ -418,10 +433,24 @@ export async function loadOfficial(
 						lines: linesOf(r.id),
 						links: linksOf(r.personId),
 					})),
-				notes: notes
-					.filter((n) => n.fy === fy)
-					.map(({ id, amount, date }) => ({ id: String(id), amount, date })),
+				notes: paidNotes,
 			});
+	}
+
+	let filing: Official["filing"] = null;
+	if (personId === null && fy < current && fy in TAX_YEARS && ais && !itr) {
+		const reach = aisReach(fy, ais);
+		const left =
+			reach === "part"
+				? null
+				: leftOnFiling({
+						fy,
+						lines: linesOf(ais.id),
+						links: linksOf(personId),
+						me: await loadYearTax(appDb, context.uid, fy),
+						notes: paidNotes,
+					});
+		filing = left && { ...left, banksIn: reach === "whole" };
 	}
 	const person = personId === null ? null : String(personId);
 	return {
@@ -447,6 +476,7 @@ export async function loadOfficial(
 		skipped: summary?.skipped ?? [],
 		unread: summary?.unread ?? [],
 		cover,
+		filing,
 		clubbed:
 			person !== null &&
 			investments.some(

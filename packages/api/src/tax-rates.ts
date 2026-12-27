@@ -1,5 +1,6 @@
 import type { AppDb, ControlDb } from "@money/db";
 import {
+	fyLabelForDate,
 	type Investment,
 	kpiTaxRate,
 	type TaxForecast,
@@ -27,12 +28,13 @@ interface UserContext {
 export async function loadForecast(
 	context: UserContext,
 	moves?: { holdingId: string; ownerId: string | null }[],
+	today: string = new Date().toISOString().slice(0, 10),
 ): Promise<{ my: MyTax; forecast: TaxForecast }> {
 	const [investments, people, rates, my] = await Promise.all([
 		listInvestments(context.appDb),
 		listPeople(context.appDb),
 		loadRates(context.controlDb),
-		resolveMyTax(context.appDb, context.uid),
+		resolveMyTax(context.appDb, context.uid, fyLabelForDate(today)),
 	]);
 	const forecast = taxForecast({
 		investments: investments.map((i) => investmentToInr(i, rates)),
@@ -40,7 +42,7 @@ export async function loadForecast(
 		me: my,
 		rulesFy: my.rulesFy,
 		fyStartYear: fyStartYear(my.currentFy),
-		today: new Date().toISOString().slice(0, 10),
+		today,
 		moves,
 	});
 	return { my, forecast };

@@ -135,8 +135,38 @@ async function latestProfile(
 }
 
 /** The FY whose rules to use now: the current one's, or the latest that has rules until those are added. */
-function rulesFyFor(current: string): string | undefined {
+export function rulesFyFor(current: string): string | undefined {
 	return current in TAX_YEARS ? current : Object.keys(TAX_YEARS).sort().at(-1);
+}
+
+/** A saved profile as inputs, its rent from the statements unless typed. */
+async function inputsOf(
+	row: ProfileRow | undefined,
+	uid: string,
+): Promise<TaxInputs> {
+	let rent = 0;
+	// Only the HRA exemption needs the statements; without them the rest still stands.
+	if (row && row.rentPaid == null) {
+		try {
+			({ rent } = await ledgerIncome(row.fy, uid));
+		} catch (e) {
+			console.error("[tax] reading rent from statements failed:", e);
+		}
+	}
+	return toInputs(row, rent);
+}
+
+/** What was saved for one year and no other: for a year that has ended, another year's gains or regime are wrong. */
+export async function loadYearTax(
+	appDb: AppDb,
+	uid: string,
+	fy: string,
+): Promise<{ inputs: TaxInputs; regime: Regime | null }> {
+	const row = await loadProfile(fy, appDb);
+	return {
+		inputs: await inputsOf(row, uid),
+		regime: (row?.regimeChoice as Regime | null) ?? null,
+	};
 }
 
 /** The owner's own tax position, for working out what their holdings add to it. */
@@ -163,17 +193,8 @@ export async function resolveMyTax(
 	const rulesFy = rulesFyFor(current);
 	if (!rulesFy) throw new Error("no tax rules at all");
 	const row = await latestProfile(appDb, current);
-	let rent = 0;
-	// Only the HRA exemption needs the statements; without them the rest still stands.
-	if (row && row.rentPaid == null) {
-		try {
-			({ rent } = await ledgerIncome(row.fy, uid));
-		} catch (e) {
-			console.error("[tax] reading rent from statements failed:", e);
-		}
-	}
 	return {
-		inputs: toInputs(row, rent),
+		inputs: await inputsOf(row, uid),
 		regime: (row?.regimeChoice as Regime | null) ?? null,
 		salary: row?.salaryIncome || null,
 		profileFy: row?.fy ?? null,
