@@ -11,8 +11,11 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
-import { TaxForecastSection } from "@/components/tax/forecast";
+import { TabBar } from "@/components/tab-bar";
+import { EVERYONE, ME, TaxForecastSection } from "@/components/tax/forecast";
+import { OfficialSection } from "@/components/tax/official";
 import { useMoney } from "@/lib/currency";
+import { usePeople } from "@/lib/people";
 import { orpc } from "@/utils/orpc";
 
 export const Route = createFileRoute("/_auth/tax")({
@@ -76,6 +79,9 @@ function TaxPage() {
 	// The year list comes from the shared rules, not from `tax.compute`, which fails for a year without rules.
 	const [choices] = useState(() => taxFyChoices(currentFyLabel()));
 	const [fy, setFy] = useState(choices.initial);
+	const [who, setWho] = useState(ME);
+	const { people } = usePeople();
+	const files = useQuery(orpc.taxFiles.list.queryOptions()).data ?? [];
 	const { holding } = Route.useSearch();
 	const navigate = Route.useNavigate();
 	const clearLink = useCallback(() => {
@@ -87,6 +93,12 @@ function TaxPage() {
 	// The forecast is of today's holdings, so it belongs to this year only. Before its rules are added the page
 	// opens on last year's, which is then the latest there is.
 	const planning = fy === currentFyLabel() || fy === choices.initial;
+	// The forecast has everyone's tabs; a past year only has whoever has files for it.
+	const others = people.filter(
+		(p) => planning || files.some((f) => f.fy === fy && f.personId === p.id),
+	);
+	const person = others.find((p) => p.id === who);
+	const everyone = planning && who === EVERYONE;
 	return (
 		// The scroll padding keeps a focused field clear of the sticky result bar on a phone.
 		<main className="h-full overflow-y-auto max-md:scroll-pb-28">
@@ -104,7 +116,34 @@ function TaxPage() {
 					<FyPicker fy={fy} fys={choices.fys} onChange={setFy} />
 				</header>
 				{planning && (
-					<TaxForecastSection openId={holding} onClosed={clearLink} />
+					<TaxForecastSection
+						openId={holding}
+						onClosed={clearLink}
+						who={who}
+						onWho={setWho}
+					/>
+				)}
+				{!planning && others.length > 0 && (
+					<TabBar
+						tabs={[
+							{ key: ME, label: "Me" },
+							...others.map((p) => ({ key: p.id, label: p.name })),
+						]}
+						active={person?.id ?? ME}
+						onSelect={setWho}
+					/>
+				)}
+				{!everyone && (
+					<OfficialSection
+						key={`${fy}:${person?.id ?? ME}`}
+						fy={fy}
+						personId={person?.id ?? null}
+						personName={person?.name ?? null}
+						onShow={(at) => {
+							setWho(at.personId ?? ME);
+							setFy(at.fy);
+						}}
+					/>
 				)}
 				<TaxForm key={fy} fy={fy} />
 			</div>

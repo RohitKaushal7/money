@@ -23,8 +23,9 @@ import { Block, Figure, HoldingRow } from "./parts";
 import { PersonSection } from "./person-section";
 import { WhatIf } from "./what-if";
 
-const ME = "me";
-const EVERYONE = "all";
+/** Who the page is about, besides a person's id. */
+export const ME = "me";
+export const EVERYONE = "all";
 
 /**
  * Where the tax comes from: every holding's cost in tax over a full year, for the owner and anyone whose name
@@ -33,16 +34,20 @@ const EVERYONE = "all";
 export function TaxForecastSection({
 	openId,
 	onClosed,
+	who,
+	onWho: setWho,
 }: {
 	/** a link asking for this holding's editor */
 	openId?: string;
 	onClosed: () => void;
+	/** a person's id, {@link ME} or {@link EVERYONE} */
+	who: string;
+	onWho: (who: string) => void;
 }) {
 	const qc = useQueryClient();
 	const forecast = useQuery(orpc.tax.forecast.queryOptions({ input: {} }));
 	const stored = useQuery(orpc.plan.investments.queryOptions());
 	const { people } = usePeople();
-	const [who, setWho] = useState(ME);
 	const [addingPerson, setAddingPerson] = useState(false);
 
 	const linked = openId
@@ -52,7 +57,7 @@ export function TaxForecastSection({
 	const linkedOwner = linked?.ownerId;
 	useEffect(() => {
 		if (linkedOwner) setWho(linkedOwner);
-	}, [linkedOwner]);
+	}, [linkedOwner, setWho]);
 	// a link to something deleted has nothing to open
 	const linkGone = openId != null && stored.data != null && !linked;
 	useEffect(() => {
@@ -206,7 +211,7 @@ function Mine({
 	onOpen,
 }: {
 	me: ForecastPerson;
-	forecast: TaxForecast;
+	forecast: TaxForecast & { fy: string };
 	salary: number | null;
 	others: ForecastPerson[];
 	onOpen: (id: string) => void;
@@ -217,6 +222,11 @@ function Mine({
 	const groups = taxGroups(mine.filter((h) => h.countsInPlan || h.clubbed));
 	const free = mine.filter((h) => h.taxFree && h.yearlyIncome !== null);
 	const uncounted = me.holdings.filter((h) => !h.countsInPlan);
+	const taken = useQuery(
+		orpc.taxFiles.official.queryOptions({
+			input: { fy: forecast.fy, personId: null },
+		}),
+	).data?.figures?.tds;
 	const ownerOf = (id: string) =>
 		nameOf(
 			forecast.people.find((p) => p.holdings.some((h) => h.id === id))?.id,
@@ -231,6 +241,11 @@ function Mine({
 				<Figure label="Taxable income" value={fmt(me.taxable)} />
 				<Figure label="Tax-free income" value={fmt(me.taxFree)} />
 			</div>
+			{taken ? (
+				<p className="-mt-3 text-muted-foreground text-sm">
+					{fmt(taken)} already deducted, going by the AIS below.
+				</p>
+			) : null}
 			{salary === null && (
 				<p className="rounded-xl border border-border border-dashed px-4 py-3 text-muted-foreground text-sm">
 					Add your salary below to see what your holdings really cost in tax.

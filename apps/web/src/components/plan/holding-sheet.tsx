@@ -70,6 +70,8 @@ export interface InvestmentDraft {
 
 /** What a new holding starts with, when it is added from someone's own section. */
 export interface HoldingDefaults {
+	name?: string;
+	type?: InvestmentType;
 	ownerId?: string;
 	countsInPlan?: boolean;
 }
@@ -145,8 +147,8 @@ function stateOf(i?: Investment, defaults?: HoldingDefaults): State {
 	return {
 		cls: i?.incomeClass ?? "income",
 		payout: (i?.payout as Payout) ?? "cash",
-		name: i?.name ?? "",
-		type: i?.type ?? "bond",
+		name: i?.name ?? defaults?.name ?? "",
+		type: i?.type ?? defaults?.type ?? "bond",
 		group: i?.group ?? "",
 		platform: i?.platform ?? "",
 		currency: i?.currency ?? "INR",
