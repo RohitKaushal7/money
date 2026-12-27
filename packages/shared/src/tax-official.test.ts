@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Person } from "./people";
-import { ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
+import { computeRegime, ZERO_CG, ZERO_DEDUCTIONS } from "./tax";
 import type { ItrFigures, TaxLine } from "./tax-files";
 import {
 	compareReturn,
+	leftOnFiling,
 	officialFigures,
 	type PaidNote,
 	type PayerLink,
@@ -610,6 +611,145 @@ describe("stillToCover", () => {
 			amount: 99999,
 		});
 		expect(cover([paid])).toMatchObject({ paid: 99999, left: 0 });
+	});
+});
+
+describe("leftOnFiling", () => {
+	const FY = "FY2025-26";
+	const inputs = {
+		salary: 3_000_000,
+		otherIncome: 77,
+		capitalGains: ZERO_CG,
+		deductions: ZERO_DEDUCTIONS,
+	};
+	const pay = (tds: number, amount = 3_000_000) =>
+		line({
+			category: "salary",
+			payer: "EMPLOYER",
+			payerId: "EMPL01234E",
+			amount,
+			tds,
+		});
+	const base = {
+		fy: FY,
+		links: [],
+		me: { inputs, regime: "new" as const },
+		notes: [],
+	};
+	const file = (
+		lines: TaxLine[],
+		o: Partial<Parameters<typeof leftOnFiling>[0]> = {},
+	) => {
+		const r = leftOnFiling({ ...base, lines, ...o });
+		if (!r) throw new Error("no figure");
+		return r;
+	};
+	const taxOn = (otherIncome: number, regime: "old" | "new" = "new", o = {}) =>
+		computeRegime({ ...inputs, otherIncome, ...o }, regime, FY).totalTax;
+
+	test("the AIS's income, less all the tax taken on it", () => {
+		const r = file([
+			pay(400_000),
+			line({ amount: 6000, tds: 600 }),
+			omega({ category: "dividend", amount: 1000, tds: 0 }),
+			line({
+				source: "tcs",
+				category: "tcs",
+				payer: "A SHOP",
+				payerId: "SHOP01234E",
+				amount: 50_000,
+				tds: 40,
+			}),
+		]);
+		expect(r).toMatchObject({
+			salary: 3_000_000,
+			otherIncome: 7000,
+			taken: 400_640,
+			paid: 0,
+			regime: "new",
+		});
+		expect(r.tax).toBeCloseTo(taxOn(7000), 2);
+		expect(r.left).toBeCloseTo(taxOn(7000) - 400_640, 2);
+		expect(r.left).toBeGreaterThan(0);
+	});
+
+	test("too much taken comes back; exactly enough leaves nothing", () => {
+		const tax = taxOn(0);
+		expect(file([pay(tax + 5000)]).left).toBeCloseTo(-5000, 2);
+		expect(file([pay(tax)]).left).toBeCloseTo(0, 2);
+	});
+
+	test("what isn't theirs counts for nothing, what is gone or other still does", () => {
+		const with_ = (ignored: PayerLink["ignored"]) =>
+			file([pay(0), omega()], { links: [link({ ignored })] });
+		expect(with_("not_mine")).toMatchObject({ otherIncome: 0, taken: 0 });
+		expect(with_("gone")).toMatchObject({ otherIncome: 600, taken: 60 });
+		expect(with_("other")).toMatchObject({ otherIncome: 600, taken: 60 });
+	});
+
+	test("tax paid comes off once, whether the AIS, a note or both have it", () => {
+		const paid = (amount: number, forFy = FY) =>
+			line({
+				source: "paid",
+				category: null,
+				payer: "",
+				payerId: null,
+				date: "2026-03-14",
+				forFy,
+				amount,
+			});
+		const note = (id: string, amount: number, date = "2026-03-12") => ({
+			id,
+			amount,
+			date,
+		});
+		const notes = [note("1", 5000), note("2", 700, "2026-07-10")];
+		expect(file([pay(0), paid(5000)], { notes }).paid).toBe(5700);
+		expect(file([pay(0)], { notes }).paid).toBe(5700);
+		expect(file([pay(0), paid(300, "FY2024-25")]).paid).toBe(0);
+		expect(file([pay(0), paid(5000)], { notes }).notes).toMatchObject([
+			{ id: "1", inAis: true },
+			{ id: "2", inAis: false },
+		]);
+	});
+
+	test("the regime they chose, else the cheaper one", () => {
+		const me = (regime: "old" | null) => ({
+			inputs: {
+				...inputs,
+				deductions: { ...ZERO_DEDUCTIONS, s80c: 150_000, hra: 900_000 },
+			},
+			regime,
+		});
+		const { deductions } = me(null).inputs;
+		expect(file([pay(0)], { me: me("old") })).toMatchObject({
+			regime: "old",
+			tax: taxOn(0, "old", { deductions }),
+		});
+		const cheaper = Math.min(
+			taxOn(0, "old", { deductions }),
+			taxOn(0, "new", { deductions }),
+		);
+		expect(file([pay(0)], { me: me(null) }).tax).toBe(cheaper);
+	});
+
+	test("gains come from what was typed", () => {
+		const capitalGains = { ...ZERO_CG, equityStcg: 100_000 };
+		const r = file([pay(0)], {
+			me: { inputs: { ...inputs, capitalGains }, regime: "new" },
+		});
+		expect(r.tax).toBe(taxOn(0, "new", { capitalGains }));
+	});
+
+	test("without the salary in the AIS there is no figure: the tax taken on it is missing too", () => {
+		expect(leftOnFiling({ ...base, lines: [omega()] })).toBeNull();
+		expect(
+			leftOnFiling({
+				...base,
+				lines: [pay(400_000)],
+				links: [link({ names: ["EMPLOYER"], tans: [], ignored: "not_mine" })],
+			}),
+		).toBeNull();
 	});
 });
 

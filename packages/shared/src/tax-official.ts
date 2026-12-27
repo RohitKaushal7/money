@@ -8,7 +8,12 @@ import type { Person } from "./people";
 import { taxedAs } from "./people";
 import { isLive, monthlyReturn } from "./plan";
 import { daysUntil } from "./schedule";
-import type { Regime, TaxInputs } from "./tax";
+import {
+	compareRegimes,
+	computeRegime,
+	type Regime,
+	type TaxInputs,
+} from "./tax";
 import {
 	INTEREST_CATEGORIES,
 	type ItrFigures,
@@ -425,6 +430,64 @@ export function stillToCover(input: {
 		taken,
 		paid,
 		left: Math.max(0, tax - taken - paid),
+		notes,
+	};
+}
+
+export interface LeftOnFiling {
+	/** the whole year's, the salary's included */
+	tax: number;
+	/** all TDS and TCS */
+	taken: number;
+	/** by the AIS, plus the owner's notes it doesn't have */
+	paid: number;
+	/** negative = a refund */
+	left: number;
+	salary: number;
+	otherIncome: number;
+	regime: Regime;
+	notes: (PaidNote & { inAis: boolean })[];
+}
+
+/**
+ * What filing the return of a year that has ended would leave to pay, before interest for paying late. Income is
+ * what the AIS reports, not the holdings: that is what the return will be checked against. Share and fund gains and
+ * deductions aren't in it, so they are the owner's own. Null when the AIS has no salary: the tax taken on one would
+ * be missing with it, and a typed salary would then look like a fortune still to pay.
+ */
+export function leftOnFiling(input: {
+	fy: string;
+	/** the year's AIS */
+	lines: TaxLine[];
+	links: PayerLink[];
+	me: { inputs: TaxInputs; regime: Regime | null };
+	notes: PaidNote[];
+}): LeftOnFiling | null {
+	const { fy, lines, me } = input;
+	const income = reportedPayers(lines)
+		.filter((p) => findLink(p, input.links)?.ignored !== "not_mine")
+		.flatMap((p) => p.income);
+	const of = (ok: (c: TaxCategory) => boolean) =>
+		sum(income.filter((i) => ok(i.category)).map((i) => i.amount));
+	const salary = of((c) => c === "salary");
+	if (salary === 0) return null;
+	const otherIncome = of((c) => c !== "salary" && c !== "tcs");
+	const taken = sum(income.map((i) => i.tds));
+	const notes = matchNotes(fy, input.notes, lines);
+	const paid =
+		paidFor(fy, lines) +
+		sum(notes.filter((n) => !n.inAis).map((n) => n.amount));
+	const earned = { ...me.inputs, salary, otherIncome };
+	const regime = me.regime ?? compareRegimes(earned, fy).recommended;
+	const tax = computeRegime(earned, regime, fy).totalTax;
+	return {
+		tax,
+		taken,
+		paid,
+		left: tax - taken - paid,
+		salary,
+		otherIncome,
+		regime,
 		notes,
 	};
 }
