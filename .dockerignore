@@ -42,3 +42,4 @@ docker-compose.yml
 packages/analytics/src/testing
 packages/api/src/testing
 packages/db/src/testing
+packages/shared/src/testing
