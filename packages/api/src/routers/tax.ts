@@ -9,6 +9,7 @@ import {
 	hraExemption,
 	ltcgHeadroom,
 	marginalRate,
+	netCapitalGains,
 	TAX_YEARS,
 	type TaxInputs,
 } from "@money/shared";
@@ -294,7 +295,7 @@ export const taxRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					'Create or update the owner\'s tax profile for one financial year. Input: `fy` (required, label like "FY2025-26"); every other field is optional and an omitted field keeps its stored value: `regimeChoice` (old | new), `salaryIncome`, `otherIncome`, `basicSalary`, `hraReceived`, `rentPaid` (all annual INR; `otherIncome` unset falls back to the taxable passive income seen in statements, `rentPaid` unset to the rent seen in statements), `metro` (true for a metro city), `capitalGains` (object of INR amounts: equityStcg, equityLtcg, crypto, otherStcg, otherLtcg), `deductions` (object of INR amounts: s80c, s80d, s80tta, s80dd), `notes`. null clears a scalar field (regimeChoice, salaryIncome, otherIncome, basicSalary, hraReceived, rentPaid, metro, notes). `capitalGains` and `deductions` cannot be null and are not merged key by key: sending either replaces the whole stored object, with its unspecified keys set to 0. Returns the saved profile.',
+					'Create or update the owner\'s tax profile for one financial year. Input: `fy` (required, label like "FY2025-26"); every other field is optional and an omitted field keeps its stored value: `regimeChoice` (old | new), `salaryIncome`, `otherIncome`, `basicSalary`, `hraReceived`, `rentPaid` (all annual INR; `otherIncome` unset falls back to the taxable passive income seen in statements, `rentPaid` unset to the rent seen in statements), `metro` (true for a metro city), `capitalGains` (object of INR amounts, negative for a loss: equityStcg, equityLtcg, crypto, otherStcg, otherLtcg), `deductions` (object of INR amounts: s80c, s80d, s80tta, s80dd), `notes`. null clears a scalar field (regimeChoice, salaryIncome, otherIncome, basicSalary, hraReceived, rentPaid, metro, notes). `capitalGains` and `deductions` cannot be null and are not merged key by key: sending either replaces the whole stored object, with its unspecified keys set to 0. Returns the saved profile.',
 			},
 		})
 		.input(
@@ -327,7 +328,7 @@ export const taxRouter = {
 			mcp: {
 				kind: "read",
 				description:
-					'Compare income tax under the old and new regimes for one financial year, from the saved profile plus passive income seen in statements. Input: `fy` (label like "FY2025-26"). Returns `old` and `new` (each regime\'s result, including `totalTax`), the `recommended` regime, `saving` (INR difference between the two), the `breakeven` deduction at which old would match new, `ltcgHeadroom` (equity long-term gains still within the exempt limit), `hraExemption` (INR) and `availableFys` (the years the app has tax rules for). Read-only; amounts are annual INR.',
+					'Compare income tax under the old and new regimes for one financial year, from the saved profile plus passive income seen in statements. Input: `fy` (label like "FY2025-26"). Returns `old` and `new` (each regime\'s result, including `totalTax` and `unusedLoss`, capital losses that found no gain to set off against), the `recommended` regime, `saving` (INR difference between the two), the `breakeven` deduction at which old would match new, `ltcgHeadroom` (equity long-term gains still within the exempt limit), `hraExemption` (INR) and `availableFys` (the years the app has tax rules for). Read-only; amounts are annual INR.',
 			},
 		})
 		.input(z.object({ fy: fyInput }))
@@ -349,7 +350,10 @@ export const taxRouter = {
 				fy: input.fy,
 				...cmp,
 				breakeven: breakevenDeduction(inputs, input.fy),
-				ltcgHeadroom: ltcgHeadroom(inputs.capitalGains.equityLtcg, input.fy),
+				ltcgHeadroom: ltcgHeadroom(
+					netCapitalGains(inputs.capitalGains).net.equityLtcg,
+					input.fy,
+				),
 				hraExemption: inputs.deductions.hra,
 				availableFys: Object.keys(TAX_YEARS),
 			};

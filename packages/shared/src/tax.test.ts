@@ -6,6 +6,7 @@ import {
 	hraExemption,
 	ltcgHeadroom,
 	marginalRate,
+	netCapitalGains,
 	slabTax,
 	surcharge,
 	type TaxInputs,
@@ -226,5 +227,109 @@ describe("compare / breakeven / headroom / marginalRate", () => {
 		expect(
 			marginalRate(base({ salary: 3_000_000 }), "new", "FY2025-26"),
 		).toBeCloseTo(0.312, 3);
+	});
+});
+
+describe("the standard deduction needs a salary", () => {
+	const FY = "FY2026-27";
+
+	test("interest-only income gets none", () => {
+		const r = computeRegime(base({ otherIncome: 1_275_000 }), "new", FY);
+		expect(r.ordinaryTaxable).toBe(1_275_000);
+		expect(r.totalTax).toBeCloseTo(74_100, 2);
+	});
+
+	test("it is capped at the salary, in both regimes", () => {
+		const small = base({ salary: 40_000, otherIncome: 1_000_000 });
+		expect(computeRegime(small, "new", FY).ordinaryTaxable).toBe(1_000_000);
+		expect(computeRegime(small, "old", FY).ordinaryTaxable).toBe(1_000_000);
+	});
+
+	test("a full salary still gets all of it", () => {
+		const r = computeRegime(base({ salary: 1_500_000 }), "new", FY);
+		expect(r.ordinaryTaxable).toBe(1_425_000);
+	});
+});
+
+describe("capital losses set off the way a return does", () => {
+	const FY = "FY2026-27";
+	const cases: {
+		name: string;
+		cg: Partial<TaxInputs["capitalGains"]>;
+		cgTax: number;
+		unused: { shortTerm: number; longTerm: number };
+	}[] = [
+		{
+			name: "a short-term loss reduces long-term gains before the ₹1.25L exemption",
+			cg: { equityStcg: -50_000, equityLtcg: 200_000 },
+			cgTax: 3_125,
+			unused: { shortTerm: 0, longTerm: 0 },
+		},
+		{
+			name: "other long-term gains are used up before equity ones",
+			cg: { equityStcg: -100_000, otherLtcg: 60_000, equityLtcg: 200_000 },
+			cgTax: 4_375,
+			unused: { shortTerm: 0, longTerm: 0 },
+		},
+		{
+			name: "a long-term loss never touches short-term gains",
+			cg: { equityLtcg: -100_000, equityStcg: 50_000 },
+			cgTax: 10_000,
+			unused: { shortTerm: 0, longTerm: 100_000 },
+		},
+		{
+			name: "a long-term loss reduces the other long-term gains",
+			cg: { equityLtcg: -100_000, otherLtcg: 40_000 },
+			cgTax: 0,
+			unused: { shortTerm: 0, longTerm: 60_000 },
+		},
+		{
+			name: "a short-term loss reduces the other short-term gains first",
+			cg: { otherStcg: -80_000, equityStcg: 50_000 },
+			cgTax: 0,
+			unused: { shortTerm: 30_000, longTerm: 0 },
+		},
+		{
+			name: "a crypto loss counts as nothing",
+			cg: { crypto: -10_000 },
+			cgTax: 0,
+			unused: { shortTerm: 0, longTerm: 0 },
+		},
+	];
+
+	for (const regime of ["new", "old"] as const) {
+		const plain = computeRegime(base({ salary: 2_000_000 }), regime, FY);
+		for (const c of cases) {
+			test(`${c.name} (${regime})`, () => {
+				const inp = base({ salary: 2_000_000 });
+				Object.assign(inp.capitalGains, c.cg);
+				const r = computeRegime(inp, regime, FY);
+				expect(r.cgTax).toBeCloseTo(c.cgTax, 2);
+				expect(r.unusedLoss).toEqual(c.unused);
+				// a loss never makes salary cheaper
+				expect(r.slabTax).toBe(plain.slabTax);
+				expect(r.totalTax).toBeGreaterThanOrEqual(plain.totalTax);
+			});
+		}
+	}
+
+	test("netting doesn't change the figures passed in", () => {
+		const cg = { ...ZERO_CG, equityStcg: -50_000, equityLtcg: 200_000 };
+		expect(netCapitalGains(cg).net.equityLtcg).toBe(150_000);
+		expect(cg.equityLtcg).toBe(200_000);
+	});
+});
+
+describe("marginalRate where the 87A rebate wipes the tax", () => {
+	test("is zero, not the slab rate", () => {
+		expect(
+			marginalRate(base({ otherIncome: 800_000 }), "new", "FY2026-27"),
+		).toBe(0);
+	});
+
+	test("is the slab rate once the rebate is gone", () => {
+		expect(
+			marginalRate(base({ salary: 1_500_000 }), "new", "FY2026-27"),
+		).toBeCloseTo(0.156, 6);
 	});
 });

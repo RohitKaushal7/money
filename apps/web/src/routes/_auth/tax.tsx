@@ -211,6 +211,9 @@ function TaxForm({ fy }: { fy: string }) {
 	}
 
 	const c = compute.data;
+	const unusedLoss = c
+		? c.new.unusedLoss.shortTerm + c.new.unusedLoss.longTerm
+		: 0;
 	const rent = suggest.data?.rent ?? 0;
 	const isCurrent = suggest.data?.isCurrent ?? false;
 	// months elapsed in the current FY (April = month 1) drive the annualised projection
@@ -249,33 +252,39 @@ function TaxForm({ fy }: { fy: string }) {
 						</Hint>
 					</Field>
 					<SubLabel>Capital gains</SubLabel>
+					<Hint>Enter a loss as a minus, e.g. -50000.</Hint>
 					<div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
 						<Field label="Equity STCG (20%)">
 							<Num
+								allowNegative
 								value={draft.capitalGains.equityStcg}
 								onChange={(v) => setCg("equityStcg", v)}
 							/>
 						</Field>
 						<Field label="Equity LTCG (12.5%)">
 							<Num
+								allowNegative
 								value={draft.capitalGains.equityLtcg}
 								onChange={(v) => setCg("equityLtcg", v)}
 							/>
 						</Field>
 						<Field label="Crypto / VDA (30%)">
 							<Num
+								allowNegative
 								value={draft.capitalGains.crypto}
 								onChange={(v) => setCg("crypto", v)}
 							/>
 						</Field>
 						<Field label="Other LTCG (12.5%)">
 							<Num
+								allowNegative
 								value={draft.capitalGains.otherLtcg}
 								onChange={(v) => setCg("otherLtcg", v)}
 							/>
 						</Field>
 						<Field label="Other STCG (slab)">
 							<Num
+								allowNegative
 								value={draft.capitalGains.otherStcg}
 								onChange={(v) => setCg("otherStcg", v)}
 							/>
@@ -392,6 +401,14 @@ function TaxForm({ fy }: { fy: string }) {
 								{money.fmt(c.ltcgHeadroom)}
 							</span>
 						</span>
+						{unusedLoss > 0 && (
+							<span className="text-muted-foreground">
+								Unused loss:{" "}
+								<span className="font-medium text-foreground">
+									{money.fmt(unusedLoss)}
+								</span>
+							</span>
+						)}
 						<Button
 							variant="outline"
 							size="sm"
@@ -617,10 +634,16 @@ function focusNextAmount(from: HTMLInputElement) {
 function Num({
 	value,
 	onChange,
+	allowNegative,
 }: {
 	value: number;
 	onChange: (v: number) => void;
+	/** a capital-gains field, where a minus is a loss */
+	allowNegative?: boolean;
 }) {
+	// A signed field keeps what is typed, as a lone "-" isn't a number yet but mustn't vanish.
+	const [text, setText] = useState<string | null>(null);
+	const shown = value === 0 ? "" : value;
 	return (
 		<div className="relative flex flex-col">
 			{/* Every figure on this page is a rupee amount; on a phone the field says so. */}
@@ -631,13 +654,20 @@ function Num({
 				₹
 			</span>
 			<input
-				type="number"
-				inputMode="decimal"
+				type={allowNegative ? "text" : "number"}
+				// a phone's number pad has no minus key
+				inputMode={allowNegative ? "text" : "decimal"}
 				enterKeyHint="next"
 				data-tax-amount=""
-				value={value === 0 ? "" : value}
+				value={allowNegative ? (text ?? shown) : shown}
 				placeholder="0"
-				onChange={(e) => onChange(Number(e.target.value) || 0)}
+				onChange={(e) => {
+					if (!allowNegative) return onChange(Number(e.target.value) || 0);
+					const next = e.target.value.replace(/[^\d.-]/g, "");
+					setText(next);
+					onChange(Number(next) || 0);
+				}}
+				onBlur={() => setText(null)}
 				onKeyDown={(e) => {
 					if (
 						e.key !== "Enter" ||

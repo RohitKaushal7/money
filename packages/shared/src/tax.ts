@@ -7,7 +7,7 @@
 import type { RegimeRef, Slab } from "./tax-reference";
 import { taxYear } from "./tax-reference";
 
-/** Realised capital gains per bucket (INR). Manual entry in v1 (no cost-basis lots yet). */
+/** Realised capital gains per bucket (INR); negative = a loss. Manual entry in v1 (no cost-basis lots yet). */
 export interface CapitalGains {
 	/** listed equity/equity-MF, held ≤12m — 111A, 20% */
 	equityStcg: number;
@@ -58,6 +58,8 @@ export interface RegimeResult {
 	cess: number;
 	rebate: number;
 	totalTax: number;
+	/** capital losses left after set-off (positive amounts); they reduce no other tax */
+	unusedLoss: { shortTerm: number; longTerm: number };
 }
 
 export const ZERO_CG: CapitalGains = {
@@ -75,6 +77,50 @@ export const ZERO_DEDUCTIONS: Deductions = {
 	s80dd: 0,
 	hra: 0,
 };
+
+/**
+ * Set capital losses off the way a return does, before any rate or exemption applies. A short-term loss goes
+ * against short-term gains, then long-term ones; a long-term loss only against long-term gains. Non-equity
+ * long-term gains are used up first, as equity ones still have the ₹1.25L exemption to use. Crypto stands
+ * outside: its losses count as nothing. What can't be used is returned, and never reduces any other tax.
+ */
+export function netCapitalGains(cg: CapitalGains): {
+	net: CapitalGains;
+	/** positive amounts */
+	unusedShortTerm: number;
+	unusedLongTerm: number;
+} {
+	const gain = (n: number) => Math.max(0, n);
+	const loss = (n: number) => Math.max(0, -n);
+	const net: CapitalGains = {
+		equityStcg: gain(cg.equityStcg),
+		equityLtcg: gain(cg.equityLtcg),
+		crypto: gain(cg.crypto),
+		otherStcg: gain(cg.otherStcg),
+		otherLtcg: gain(cg.otherLtcg),
+	};
+	const use = (amount: number, buckets: (keyof CapitalGains)[]): number => {
+		let left = amount;
+		for (const b of buckets) {
+			const used = Math.min(left, net[b]);
+			net[b] -= used;
+			left -= used;
+		}
+		return left;
+	};
+	// A loss-making bucket was floored to 0 above, so only the other bucket of its term can absorb it here.
+	const unusedLongTerm = use(loss(cg.equityLtcg) + loss(cg.otherLtcg), [
+		"otherLtcg",
+		"equityLtcg",
+	]);
+	const unusedShortTerm = use(loss(cg.equityStcg) + loss(cg.otherStcg), [
+		"equityStcg",
+		"otherStcg",
+		"otherLtcg",
+		"equityLtcg",
+	]);
+	return { net, unusedShortTerm, unusedLongTerm };
+}
 
 /** Marginal slab tax on `taxable` income (INR). Walks the bands, taxing each layer at its rate. */
 export function slabTax(taxable: number, slabs: Slab[]): number {
@@ -148,7 +194,11 @@ export function computeRegime(
 ): RegimeResult {
 	const y = taxYear(fy);
 	const ref = regime === "new" ? y.newRegime : y.oldRegime;
-	const cg = inputs.capitalGains;
+	const {
+		net: cg,
+		unusedShortTerm,
+		unusedLongTerm,
+	} = netCapitalGains(inputs.capitalGains);
 
 	const grossIncome =
 		inputs.salary +
@@ -173,7 +223,8 @@ export function computeRegime(
 		inputs.salary +
 			inputs.otherIncome +
 			cg.otherStcg -
-			ref.stdDeduction -
+			// it is a deduction from salary, so it can't exceed one
+			Math.min(ref.stdDeduction, Math.max(0, inputs.salary)) -
 			deductions,
 	);
 	const slab = slabTax(ordinaryTaxable, ref.slabs);
@@ -230,6 +281,7 @@ export function computeRegime(
 		cess,
 		rebate,
 		totalTax: taxBeforeSurcharge + sur + cess,
+		unusedLoss: { shortTerm: unusedShortTerm, longTerm: unusedLongTerm },
 	};
 }
 
@@ -299,6 +351,8 @@ export function marginalRate(
 	const y = taxYear(fy);
 	const ref = regime === "new" ? y.newRegime : y.oldRegime;
 	const r = computeRegime(inputs, regime, fy);
+	// Inside the 87A rebate the slab tax is cancelled, so the next rupee costs nothing.
+	if (r.slabTax > 0 && r.rebate >= r.slabTax) return 0;
 
 	// slab rate at the top of ordinary income
 	let slabRate = 0;
