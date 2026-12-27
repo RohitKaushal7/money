@@ -44,8 +44,8 @@ export function OfficialSection({
 			input: { fy, personId: personId === null ? null : Number(personId) },
 		}),
 	);
-	// A fresh sheet each time, so nothing of the last file is left in it.
-	const [importing, setImporting] = useState({ open: false, n: 0 });
+	// Mounted only while open, so the file, its password and its PAN are gone the moment it closes.
+	const [importing, setImporting] = useState(false);
 	const data = official.data;
 	const { ais, itr } = data?.files ?? {};
 	const none = data !== undefined && !ais && !itr;
@@ -72,7 +72,7 @@ export function OfficialSection({
 					variant="outline"
 					size="sm"
 					className="max-md:min-h-11"
-					onClick={() => setImporting((s) => ({ open: true, n: s.n + 1 }))}
+					onClick={() => setImporting(true)}
 				>
 					<FileUp className="size-3.5" /> Import AIS or ITR
 				</Button>
@@ -93,12 +93,13 @@ export function OfficialSection({
 			{data?.returned && <Returned data={data} />}
 			{data && !none && <Files data={data} personId={personId} />}
 
-			<ImportSheet
-				key={importing.n}
-				open={importing.open}
-				onClose={() => setImporting((s) => ({ ...s, open: false }))}
-				onSaved={onShow}
-			/>
+			{importing && (
+				<ImportSheet
+					open
+					onClose={() => setImporting(false)}
+					onSaved={onShow}
+				/>
+			)}
 		</section>
 	);
 }
@@ -195,8 +196,15 @@ function Ais({
 				<p className="-mt-3 text-pretty text-muted-foreground text-xs">
 					Of {fmt(Math.round(cover.tax))} tax this year on income besides your
 					salary
-					{cover.paid > 0 && `, after ${fmt(cover.paid)} you have paid`}. Before
-					any more is deducted, and leaving out tax on share and fund gains.
+					{(cover.taken > 0 || cover.paid > 0) &&
+						`, after ${[
+							cover.taken > 0 && `${fmt(cover.taken)} deducted`,
+							cover.paid > 0 && `${fmt(cover.paid)} you have paid`,
+						]
+							.filter(Boolean)
+							.join(" and ")}`}
+					. Before any more is deducted, and leaving out tax on share and fund
+					gains.
 				</p>
 			)}
 			{personName && f.tds > 0 && (
@@ -256,7 +264,10 @@ function Ais({
 											Yes, link
 										</Act>
 										<Act quiet onClick={() => setLinking(p.link?.id ?? null)}>
-											Something else
+											Another one
+										</Act>
+										<Act quiet disabled={busy} onClick={() => save(p, [])}>
+											None of them
 										</Act>
 									</Actions>
 								)}
@@ -364,8 +375,8 @@ function Ais({
 
 			{f.bankLater && (
 				<p className="text-muted-foreground text-sm">
-					Banks report FD and savings interest after March, so it isn't here
-					yet.
+					Banks report FD and savings interest after March. An AIS downloaded
+					from July has it.
 				</p>
 			)}
 
@@ -627,6 +638,7 @@ function Files({
 					</span>
 					<ArmedDelete
 						label="Delete"
+						title={f.kind === "ais" ? "Delete the AIS" : "Delete the return"}
 						size="sm"
 						disabled={remove.isPending}
 						onConfirm={() => remove.mutate({ id: Number(f.id) })}
@@ -641,6 +653,7 @@ function Files({
 					</span>
 					<ArmedDelete
 						label="Forget all their files and this PAN"
+						title="Forget all their files and this PAN"
 						size="sm"
 						disabled={notMine.isPending}
 						onConfirm={() =>

@@ -37,6 +37,8 @@ export interface PayerLink {
 	holdingIds: string[];
 	/** gone = sold or matured */
 	ignored: IgnoreReason | null;
+	/** the owner said it is none of the holdings, so none is suggested */
+	none: boolean;
 }
 
 export interface OfficialPayer extends ReportedPayer {
@@ -45,9 +47,9 @@ export interface OfficialPayer extends ReportedPayer {
 	status: "linked" | "suggested" | "ignored" | "unmatched" | "not_compared";
 	/** the holdings it is linked to, or may be */
 	holdingIds: string[];
-	/** its interest over the same months at today's rates; null when unknown */
+	/** what those holdings earn over the same months at today's rates; null when unknown */
 	expected: number | null;
-	/** more than double or less than half of `expected` */
+	/** all their payers together report more than double or less than half of `expected` */
 	worthACheck: boolean;
 }
 
@@ -72,6 +74,17 @@ const REPORTS_QUARTERLY: readonly InvestmentType[] = ["bond", "ncd", "p2p"];
 const REPORTS_YEARLY: readonly InvestmentType[] = ["fd", "savings"];
 const DAYS_A_MONTH = 365 / 12;
 
+/**
+ * What a holding can be the source of. A bond or deposit pays interest and nothing else, so its bank's dividends are
+ * still something more; a holding of another kind (a REIT) may be paid out as anything.
+ */
+function pays(h: Investment, c: TaxCategory): boolean {
+	if (c === "salary" || c === "tcs") return false;
+	const interestOnly =
+		REPORTS_QUARTERLY.includes(h.type) || REPORTS_YEARLY.includes(h.type);
+	return isInterest(c) || !interestOnly;
+}
+
 const isInterest = (c: TaxCategory) => INTEREST_CATEGORIES.includes(c);
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 const min = (...dates: string[]) => dates.sort()[0] as string;
@@ -82,7 +95,8 @@ function yearOf(fy: string) {
 	return {
 		start: `${start}-04-01`,
 		end: `${start + 1}-03-31`,
-		banksDue: `${start + 1}-07-01`,
+		/** a file made from here on has everything, the banks' yearly reports included */
+		complete: `${start + 1}-07-01`,
 		comparedUntil: `${start + 1}-12-31`,
 	};
 }
@@ -105,7 +119,12 @@ interface FiguresInput {
 	/** whose file it is; null = the owner's */
 	personId: string | null;
 	today: string;
-	ais: { lines: TaxLine[]; reportedTo: string | null } | null;
+	ais: {
+		lines: TaxLine[];
+		reportedTo: string | null;
+		/** when the file was made: it can't speak for anything later */
+		fileDate: string | null;
+	} | null;
 	/** this year's return is here too */
 	hasReturn: boolean;
 	links: PayerLink[];
@@ -141,9 +160,10 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 				h.maturityDate !== undefined &&
 				h.maturityDate >= year.start),
 	);
-	// How far the file can speak for: its last payment, or the whole year once that is over.
-	const until =
-		compared === "just_ended" ? year.end : (ais?.reportedTo ?? null);
+	// How far the file can speak for. That goes by when it was made, not by today: last December's file still knows
+	// nothing of March.
+	const complete = (ais?.fileDate ?? "") >= year.complete;
+	const until = complete ? year.end : (ais?.reportedTo ?? null);
 	const expectedOf = (ids: string[]): number | null => {
 		if (until === null) return null;
 		return sum(
@@ -160,49 +180,66 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 		);
 	};
 
-	const payers = reportedPayers(lines).map((p): OfficialPayer => {
+	const matched = reportedPayers(lines).map((p) => {
 		const link = findLink(p, input.links);
-		const base = { ...p, link, expected: null, worthACheck: false };
-		const interest = sum(
-			p.income.filter((i) => isInterest(i.category)).map((i) => i.amount),
-		);
-		if (compared === null || !p.income.some((i) => isInterest(i.category)))
-			return { ...base, status: "not_compared", holdingIds: [] };
-		if (link?.ignored) return { ...base, status: "ignored", holdingIds: [] };
-
+		const base = { ...p, link, holdingIds: [] as string[] };
+		const interest = p.income.some((i) => isInterest(i.category));
+		if (compared === null) return { ...base, status: "not_compared" as const };
+		if (link?.ignored) return { ...base, status: "ignored" as const };
+		const could = (h: Investment) => p.income.some((i) => pays(h, i.category));
 		// A holding that has matured since is still the one that paid.
 		const linked = theirs
 			.filter((h) => link?.holdingIds.includes(h.id))
 			.map((h) => h.id);
-		const holdingIds =
-			linked.length > 0 ? linked : suggestHoldings(p.payer, candidates);
-		if (holdingIds.length === 0)
-			return { ...base, status: "unmatched", holdingIds };
-		const expected = expectedOf(holdingIds);
+		if (linked.length > 0)
+			return { ...base, status: "linked" as const, holdingIds: linked };
+		const holdingIds = link?.none
+			? []
+			: suggestHoldings(p.payer, candidates.filter(could));
+		if (holdingIds.length > 0)
+			return { ...base, status: "suggested" as const, holdingIds };
+		// Only interest is something the holdings list ought to know about.
 		return {
 			...base,
-			status: linked.length > 0 ? "linked" : "suggested",
-			holdingIds,
+			status: interest ? ("unmatched" as const) : ("not_compared" as const),
+		};
+	});
+	const payers = matched.map((p): OfficialPayer => {
+		if (p.holdingIds.length === 0)
+			return { ...p, expected: null, worthACheck: false };
+		const expected = expectedOf(p.holdingIds);
+		// Two payers can be behind one holding, so what it earned is what they paid together.
+		const reported = sum(
+			matched
+				.filter((o) => o.holdingIds.some((id) => p.holdingIds.includes(id)))
+				.map((o) => coveredBy(o, theirs)),
+		);
+		return {
+			...p,
 			expected,
 			worthACheck:
 				expected !== null &&
 				expected > 0 &&
-				(interest > expected * 2 || interest < expected / 2),
+				(reported > expected * 2 || reported < expected / 2),
 		};
 	});
 
 	const found = new Set(payers.flatMap((p) => p.holdingIds));
 	const absent =
-		compared === null || until === null || ais === null
+		compared === null || ais === null
 			? []
 			: candidates.filter(
 					(h) =>
 						!found.has(h.id) &&
 						!input.fine.includes(h.id) &&
-						(h.startDate === undefined || h.startDate <= until),
+						(h.startDate === undefined || h.startDate <= (until ?? today)),
 				);
 	const banks = absent.filter((h) => REPORTS_YEARLY.includes(h.type));
-	const banksDue = today >= year.banksDue;
+	const expectedNow = absent.filter(
+		(h) =>
+			(until !== null && REPORTS_QUARTERLY.includes(h.type)) ||
+			(complete && banks.includes(h)),
+	);
 	const salary = lines.filter(
 		(l) => l.source === "tds" && l.category === "salary",
 	);
@@ -221,14 +258,22 @@ export function officialFigures(input: FiguresInput): OfficialFigures {
 		},
 		paid: paidFor(input.fy, lines),
 		compared,
-		missing: absent
-			.filter(
-				(h) =>
-					REPORTS_QUARTERLY.includes(h.type) || (banksDue && banks.includes(h)),
-			)
-			.map(({ id, name }) => ({ id, name })),
-		bankLater: !banksDue && banks.length > 0,
+		missing: expectedNow.map(({ id, name }) => ({ id, name })),
+		bankLater: !complete && banks.length > 0,
 	};
+}
+
+/** How much of what a payer reported its holdings are the source of. */
+function coveredBy(
+	p: Pick<OfficialPayer, "income" | "holdingIds">,
+	investments: Investment[],
+): number {
+	const holdings = investments.filter((h) => p.holdingIds.includes(h.id));
+	return sum(
+		p.income
+			.filter((i) => holdings.some((h) => pays(h, i.category)))
+			.map((i) => i.amount),
+	);
 }
 
 function paidFor(fy: string, lines: TaxLine[]): number {
@@ -285,7 +330,7 @@ export function stillToCover(input: {
 			fy: input.fy,
 			personId: file.personId,
 			today,
-			ais: { lines: file.lines, reportedTo: null },
+			ais: { lines: file.lines, reportedTo: null, fileDate: null },
 			hasReturn: false,
 			links: file.links,
 			investments,
@@ -294,14 +339,15 @@ export function stillToCover(input: {
 		for (const p of payers) {
 			if (p.link?.ignored === "not_mine") continue;
 			const holdings = p.holdingIds.flatMap((id) => held.get(id) ?? []);
-			// A held payer's interest is in the forecast already; anything else it pays isn't.
 			const covered = holdings.length > 0;
 			if (covered ? holdings.every((h) => taxedAs(h, people) !== null) : !mine)
 				continue;
 			for (const i of p.income) {
 				if (i.category === "salary") continue;
 				taken += i.tds;
-				if (mine && !(covered && isInterest(i.category))) income += i.amount;
+				// What a holding pays is in the forecast already; anything more from its payer isn't.
+				if (mine && !holdings.some((h) => pays(h, i.category)))
+					income += i.amount;
 			}
 		}
 	}

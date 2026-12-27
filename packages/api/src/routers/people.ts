@@ -1,4 +1,4 @@
-import { type AppDb, investments, people, taxFiles } from "@money/db";
+import { type AppDb, investments, people, settings, taxFiles } from "@money/db";
 import {
 	maskPan,
 	normalizePan,
@@ -9,6 +9,7 @@ import { ORPCError } from "@orpc/server";
 import { asc, count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { protectedProcedure } from "../index";
+import { OWNER_PAN_KEY } from "../owner-pan";
 import { uniqueFailure } from "../unique";
 
 /**
@@ -83,6 +84,14 @@ async function refuseClash(
 		throw new ORPCError("CONFLICT", {
 			message: `You already have someone called ${input.name}.`,
 		});
+	}
+	if (input.pan) {
+		const [mine] = await appDb
+			.select()
+			.from(settings)
+			.where(eq(settings.key, OWNER_PAN_KEY));
+		if (mine?.value === input.pan)
+			throw new ORPCError("CONFLICT", { message: "That PAN is yours." });
 	}
 	const samePan = input.pan && others.find((p) => p.pan === input.pan);
 	if (samePan) {

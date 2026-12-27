@@ -10,6 +10,7 @@ import {
 	IGNORE_REASONS,
 	isISODate,
 	normalizePan,
+	TAN,
 	TAX_CATEGORIES,
 	TAX_LINE_SOURCES,
 } from "@money/shared";
@@ -62,7 +63,7 @@ const line = z.object({
 	category: z.enum(TAX_CATEGORIES).nullable(),
 	label: z.string().max(200).nullable(),
 	payer: z.string().max(200),
-	payerId: z.string().max(20).nullable(),
+	payerId: z.string().regex(TAN, "expected a TAN").nullable(),
 	amount: rupees,
 	tds: rupees,
 	date: day.nullable(),
@@ -171,7 +172,7 @@ export const taxFilesRouter = {
 			mcp: {
 				kind: "write",
 				description:
-					"Say which holdings payers in the AIS are, so they are matched from now on. Input: `links`, a list of `{ payerId, holdingIds }`: `payerId` is a payer's `link.id` from tax_files_official, `holdingIds` the holdings (by id, in the same person's name) it pays for; an empty list unlinks it. Replaces what was said about each before. Only link what the owner has confirmed. Changes no holding. Logged but not undoable; link again instead.",
+					"Say which holdings payers in the AIS are, so they are matched from now on. Input: `links`, a list of `{ payerId, holdingIds }`: `payerId` is a payer's `link.id` from tax_files_official, `holdingIds` the holdings (by id, in the same person's name) it pays for; an empty list says it is none of them, and none is suggested again. Replaces what was said about each before. Only link what the owner has confirmed. Changes no holding. Logged but not undoable; link again instead.",
 			},
 		})
 		.input(
@@ -200,7 +201,11 @@ export const taxFilesRouter = {
 			const [first, ...rest] = input.links.map(({ payerId, holdingIds }) =>
 				appDb
 					.update(taxPayers)
-					.set({ holdingIds: [...new Set(holdingIds)], ignored: null })
+					.set({
+						holdingIds: [...new Set(holdingIds)],
+						ignored: null,
+						none: holdingIds.length === 0,
+					})
 					.where(eq(taxPayers.id, payerId)),
 			);
 			if (first) await appDb.batch([first, ...rest]);
@@ -220,7 +225,7 @@ export const taxFilesRouter = {
 			await payerOrRefuse(context.appDb, input.payerId);
 			await context.appDb
 				.update(taxPayers)
-				.set({ holdingIds: [], ignored: input.reason })
+				.set({ holdingIds: [], ignored: input.reason, none: false })
 				.where(eq(taxPayers.id, input.payerId));
 			return { ok: true };
 		}),

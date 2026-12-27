@@ -187,6 +187,28 @@ describe("readAis", () => {
 		expect(file.unread).toEqual([{ name: "GAMMA LIMITED", amount: 4500 }]);
 	});
 
+	test("rows whose standing it can't tell are listed, not dropped quietly", () => {
+		const file = read({
+			tds: [
+				tds("ITO", "x", "GAMMA LIMITED", "ABCD01234E", [
+					["01/04/2026", "700", "70", "Revised"],
+					["01/05/2026", "50", "5"],
+				]),
+			],
+		});
+		expect(file.lines.map((l) => l.amount)).toEqual([50]);
+		expect(file.unread).toEqual([{ name: "GAMMA LIMITED", amount: 700 }]);
+	});
+
+	test("a payer known by a PAN, as a person can be, loses it", () => {
+		const { lines } = read({
+			tds: [
+				tds("ITO", "x", "SOMEONE", "ABCPK1234L", [["01/04/2026", "1", "0"]]),
+			],
+		});
+		expect(lines[0]).toMatchObject({ payer: "SOMEONE", payerId: null });
+	});
+
 	test("tax paid belongs to the year it was paid for", () => {
 		const { lines } = read({
 			paid: [

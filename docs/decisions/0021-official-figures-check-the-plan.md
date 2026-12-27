@@ -23,9 +23,10 @@ numbers, and an AIS is locked with a password made of the PAN and date of birth.
 4. **Only active entries count, and income in both lists of an AIS counts once,** the larger of the two. Kinds come from
    the category code, as section numbers changed with the 2025 Act.
 5. **Payers are matched to holdings by the owner.** The app suggests by name and never links by itself. What the owner says
-   belongs to the payer, not the file, and holds when its name or TAN changes. Two payers are the same only when one whole
+   belongs to the payer, not the file, and holds when its name or TAN changes; "none of them" is an answer too. Two payers are the same only when one whole
    name begins the other: a wrong merge would hide income.
-6. **Not reported yet is not missing.** Bank interest appears after March, so it isn't expected before July.
+6. **Not reported yet is not missing.** A file speaks only for what it had when it was made: up to its last payment, or for
+   the whole year, banks included, when it was downloaded from the July after.
 7. **Amounts are a rough guide.** Most holdings have no purchase date, and bonds that repay principal earned more earlier,
    so only double or half is worth a check.
 8. **"Still to cover" has the same income on both sides:** a year of what is held, plus what payers who are held no longer

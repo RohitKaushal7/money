@@ -109,5 +109,7 @@ export const taxPayers = sqliteTable("tax_payers", {
 		.notNull(),
 	/** gone | not_mine | other; null = not ignored */
 	ignored: text("ignored", { enum: IGNORE_REASONS }),
+	/** the owner said it is none of the holdings */
+	none: integer("none", { mode: "boolean" }).default(false).notNull(),
 	...timestamps,
 });

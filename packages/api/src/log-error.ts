@@ -5,8 +5,9 @@ const PAN_SHAPED =
 	/(?<![A-Za-z0-9])(?:[A-Za-z]\s?){5}(?:\d\s?){4}[A-Za-z](?![A-Za-z0-9])/g;
 /** A credit card number as it might be typed: 15 or 16 digits, spaces or hyphens between them. */
 const CARD_NUMBER = /(?<!\d)\d(?:[ -]?\d){14,15}(?!\d)/g;
-/** A `pan` or `last4` field printed from a rejected input, which may be mistyped and so not shaped like one. */
-const SECRET_FIELD = /(\b(?:pan|last4)["']?\s*:\s*)(["'`])(?:(?!\2).)*\2/g;
+/** A `pan`, `last4` or `payer` field printed from a rejected input, which may be mistyped and so not shaped like one. */
+const SECRET_FIELD =
+	/(\b(?:pan|last4|payer)["']?\s*:\s*)(["'`])(?:(?!\2).)*\2/g;
 
 /**
  * `console.error` for errors that may carry a request's input or a query's parameters: a validation error holds

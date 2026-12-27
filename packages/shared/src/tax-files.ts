@@ -89,7 +89,7 @@ export interface AisFile extends TaxFileBase {
 	reportedTo: string | null;
 	/** left out on purpose, by the file's own names */
 	skipped: { name: string; count: number }[];
-	/** totals whose rows are missing, so nothing says whether they still stand */
+	/** totals and rows that don't say whether they still stand */
 	unread: { name: string; amount: number }[];
 }
 export interface ItrFile extends TaxFileBase {
@@ -144,6 +144,11 @@ function dateOf(v: unknown): string | null {
 	const iso = `${y}-${month}-${d}`;
 	return isISODate(iso) ? iso : null;
 }
+
+/** A company's tax-deduction number. A person who deducts tax may go by their PAN instead, which isn't kept. */
+export const TAN = /^[A-Z]{4}\d{5}[A-Z]$/;
+const tanOf = (v: unknown): string | null =>
+	TAN.test(text(v)) ? text(v) : null;
 
 /** "2026-27" → the calendar year it starts in. */
 function startOf(year: unknown): number | null {
@@ -208,11 +213,19 @@ export function readAis(json: unknown): ReadResult<AisFile> {
 				continue;
 			}
 			const active = rows.filter((r) => text(r.status) === "Active");
+			const unclear = rows.filter(
+				(r) => !["Active", "Inactive"].includes(text(r.status)),
+			);
 			if (key === "sft" && !(known && REPORTED_CATEGORIES.includes(known))) {
 				if (active.length > 0)
 					skipped.set(name, (skipped.get(name) ?? 0) + active.length);
 				continue;
 			}
+			if (unclear.length > 0)
+				unread.push({
+					name: payer || name,
+					amount: unclear.reduce((n, r) => n + amountOf(r.amtPaid), 0),
+				});
 			const collected = text(summary[1]).startsWith("TCS");
 			for (const r of active)
 				lines.push({
@@ -220,7 +233,7 @@ export function readAis(json: unknown): ReadResult<AisFile> {
 					category: collected ? "tcs" : (known ?? "other"),
 					label: collected || !known ? name : null,
 					payer,
-					payerId: key === "sft" ? null : text(element.infoSrcId) || null,
+					payerId: key === "sft" ? null : tanOf(element.infoSrcId),
 					amount: collected ? 0 : amountOf(r.amtPaid),
 					tds: key === "sft" ? 0 : amountOf(r.amountDeducted),
 					date: key === "sft" ? null : dateOf(r.transactionDate),
@@ -348,7 +361,7 @@ export function readItr(json: unknown): ReadResult<ItrFile> {
 						return claim({
 							category: "salary",
 							payer: text(employer.EmployerOrDeductorOrCollecterName),
-							payerId: text(employer.TAN) || null,
+							payerId: tanOf(employer.TAN),
 							amount: amountOf(r.IncChrgSal),
 							tds: amountOf(r.TotalTDSSal),
 						});
@@ -357,7 +370,7 @@ export function readItr(json: unknown): ReadResult<ItrFile> {
 					.map(obj)
 					.map((r) =>
 						claim({
-							payerId: text(r.TANOfDeductor) || null,
+							payerId: tanOf(r.TANOfDeductor),
 							amount: amountOf(r.GrossAmount),
 							tds: amountOf(obj(r.TaxDeductCreditDtls).TaxClaimedOwnHands),
 						}),

@@ -11,7 +11,6 @@ import {
 	type AisFile,
 	compareReturn,
 	fyLabelForDate,
-	INTEREST_CATEGORIES,
 	type ItrFigures,
 	type ItrFile,
 	maskPan,
@@ -31,6 +30,7 @@ import { istToday } from "@money/shared/notifications";
 import { ORPCError } from "@orpc/server";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { investmentToInr, listInvestments } from "./holdings";
+import { OWNER_PAN_KEY } from "./owner-pan";
 import { loadRates } from "./routers/currency";
 import { listPeople } from "./routers/people";
 import { resolveMyTax } from "./tax-profile";
@@ -40,7 +40,6 @@ import { resolveMyTax } from "./tax-profile";
  * says next to the holdings. Nothing here writes to a holding, and a PAN goes in and never comes out unmasked.
  */
 
-const OWNER_PAN_KEY = "tax.owner_pan";
 const FINE_KEY = "tax.ais_fine";
 /** Rows a single insert may hold, well inside SQLite's limit on bound values. */
 const CHUNK = 500;
@@ -130,16 +129,17 @@ const toLink = (r: typeof taxPayers.$inferSelect): PayerLink => ({
 	tans: r.tans,
 	holdingIds: r.holdingIds.map(String),
 	ignored: r.ignored,
+	none: r.none,
 });
 
-/** Everyone who pays interest in this file gets a row to settle, or their new name and TAN on the one they have. */
+/** Everyone who pays something but a salary in this file gets a row to settle, or their new name and TAN on the one they have. */
 async function payerWrites(appDb: AppDb, personId: PersonId, lines: TaxLine[]) {
 	const known = await appDb
 		.select()
 		.from(taxPayers)
 		.where(isPerson(taxPayers.personId, personId));
 	const seen = reportedPayers(lines).filter((p) =>
-		p.income.some((i) => INTEREST_CATEGORIES.includes(i.category)),
+		p.income.some((i) => i.category !== "salary" && i.category !== "tcs"),
 	);
 	const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 	return seen.map((p) => {
@@ -279,6 +279,7 @@ export async function forgetTaxFiles(
 				and(
 					isPerson(taxPayers.personId, personId),
 					isNull(taxPayers.ignored),
+					eq(taxPayers.none, false),
 					eq(taxPayers.holdingIds, []),
 				),
 			),
@@ -401,7 +402,11 @@ export async function loadOfficial(
 					fy,
 					personId: person,
 					today,
-					ais: { lines: linesOf(ais.id), reportedTo: ais.reportedTo },
+					ais: {
+						lines: linesOf(ais.id),
+						reportedTo: ais.reportedTo,
+						fileDate: ais.fileDate,
+					},
 					hasReturn: itr !== undefined,
 					links: linksOf(personId),
 					investments,

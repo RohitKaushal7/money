@@ -43,6 +43,7 @@ const link = (o: Partial<PayerLink> = {}): PayerLink => ({
 	tans: ["OMEG01234E"],
 	holdingIds: [],
 	ignored: null,
+	none: false,
 	...o,
 });
 const omega = (o: Partial<TaxLine> = {}) =>
@@ -62,6 +63,7 @@ const figures = (o: Partial<Parameters<typeof officialFigures>[0]> = {}) =>
 		ais: {
 			lines: [line({ amount: 6000, tds: 600 })],
 			reportedTo: "2026-09-30",
+			fileDate: "2026-12-27",
 		},
 		hasReturn: false,
 		links: [],
@@ -70,7 +72,10 @@ const figures = (o: Partial<Parameters<typeof officialFigures>[0]> = {}) =>
 		...o,
 	});
 const withLines = (lines: TaxLine[], o = {}) =>
-	figures({ ais: { lines, reportedTo: "2026-09-30" }, ...o });
+	figures({
+		ais: { lines, reportedTo: "2026-09-30", fileDate: "2026-12-27" },
+		...o,
+	});
 
 describe("payers against holdings", () => {
 	test("suggested by name, linked once confirmed", () => {
@@ -135,6 +140,47 @@ describe("payers against holdings", () => {
 		});
 	});
 
+	test("told it is none of the holdings, it isn't suggested again", () => {
+		const none = link({ names: ["ALPHA FINANCE"], tans: [], none: true });
+		expect(figures({ links: [none] }).payers[0]).toMatchObject({
+			status: "unmatched",
+			holdingIds: [],
+		});
+	});
+
+	test("a trust or dividend payer may be a holding of another kind, and is never flagged when it isn't", () => {
+		const reit = line({ category: "business_trust", amount: 6000 });
+		expect(
+			withLines([reit], { investments: [holding({ type: "other" })] })
+				.payers[0],
+		).toMatchObject({ status: "suggested", holdingIds: ["1"] });
+		// a bond doesn't pay dividends
+		expect(withLines([reit]).payers[0]).toMatchObject({
+			status: "not_compared",
+			holdingIds: [],
+		});
+	});
+
+	test("two payers behind one holding are weighed together", () => {
+		const links = [
+			link({ holdingIds: ["1"] }),
+			link({
+				id: "8",
+				names: ["SIGMA"],
+				tans: ["SIGM01234E"],
+				holdingIds: ["1"],
+			}),
+		];
+		const r = withLines(
+			[
+				omega({ amount: 2000 }),
+				line({ payer: "SIGMA", payerId: "SIGM01234E", amount: 4000 }),
+			],
+			{ links },
+		);
+		expect(r.payers.map((p) => p.worthACheck)).toEqual([false, false]);
+	});
+
 	test("a link to a holding that is gone is no link", () => {
 		expect(
 			withLines([omega()], { links: [link({ holdingIds: ["77"] })] }).payers[0]
@@ -193,18 +239,39 @@ describe("holdings the AIS doesn't have", () => {
 			withLines([omega()], { links: [link({ holdingIds: ["1"] })] }).missing,
 		).toEqual([]);
 	});
-	test("a bank's interest comes after March, and only from July can it be missing", () => {
+	/** the same payments in a file made on `fileDate` */
+	const made = (fileDate: string, reportedTo = "2027-03-31") => ({
+		today: "2027-08-01",
+		ais: { lines: [line({ amount: 6000 })], reportedTo, fileDate },
+	});
+	test("a bank's interest is only expected in a file made from July", () => {
 		for (const type of ["fd", "savings"] as const) {
 			expect(missing({ type })).toMatchObject({ missing: [], bankLater: true });
-			expect(missing({ type }, { today: "2027-06-30" })).toMatchObject({
+			expect(missing({ type }, made("2027-06-30"))).toMatchObject({
 				missing: [],
 				bankLater: true,
 			});
-			expect(missing({ type }, { today: "2027-07-01" })).toMatchObject({
+			expect(missing({ type }, made("2027-07-01"))).toMatchObject({
 				missing: [{ id: "2" }],
 				bankLater: false,
 			});
 		}
+	});
+	test("an old file is never read as covering the rest of the year", () => {
+		// The December file, looked at after the year has ended.
+		const old = { ...made("2026-12-27", "2026-09-30") };
+		expect(missing({ startDate: "2026-12-01" }, old).missing).toEqual([]);
+		const [p] = figures(old).payers;
+		expect(Math.round((p?.expected ?? 0) / 100)).toBe(60);
+		expect(p?.worthACheck).toBe(false);
+	});
+	test("bank interest is on its way even when nothing at all is reported yet", () => {
+		expect(
+			missing(
+				{ type: "fd" },
+				{ ais: { lines: [], reportedTo: null, fileDate: "2026-12-27" } },
+			),
+		).toMatchObject({ missing: [], bankLater: true });
 	});
 	test("other kinds of holding aren't expected in it", () => {
 		expect(missing({ type: "other" })).toMatchObject({
@@ -214,7 +281,10 @@ describe("holdings the AIS doesn't have", () => {
 	});
 	test("with nothing reported yet, nothing is missing", () => {
 		expect(
-			missing({}, { ais: { lines: [], reportedTo: null } }).missing,
+			missing(
+				{},
+				{ ais: { lines: [], reportedTo: null, fileDate: "2026-12-27" } },
+			).missing,
 		).toEqual([]);
 		expect(missing({}, { ais: null }).missing).toEqual([]);
 	});
@@ -365,6 +435,23 @@ describe("stillToCover", () => {
 				line({ category: "dividend", amount: 100 }),
 			]),
 		).toMatchObject({ income: 12100, taken: 600 });
+	});
+
+	test("a trust or dividend payer that is a holding isn't counted twice; an FD's bank paying dividends still adds", () => {
+		const trust = line({ category: "business_trust", amount: 6000, tds: 600 });
+		expect(
+			cover([trust], { investments: [holding({ type: "other" })] }),
+		).toMatchObject({ income: 12000, taken: 600 });
+		expect(
+			cover([trust], { investments: [holding({ type: "fd" })] }),
+		).toMatchObject({ income: 18000, taken: 600 });
+	});
+
+	test("told it is none of the holdings, a payer's interest adds", () => {
+		const none = link({ names: ["ALPHA FINANCE"], tans: [], none: true });
+		expect(
+			cover([line({ amount: 6000, tds: 600 })], { links: [none] }),
+		).toMatchObject({ income: 18000, taken: 600 });
 	});
 
 	test("in a spouse's name but taxed as the owner's: their file's tax counts here", () => {

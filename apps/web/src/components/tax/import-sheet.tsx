@@ -27,8 +27,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Import an AIS or a return: choose the file, type its password if it has one, see what it would add, save. The file
- * is opened here, on this device; it and its password live only in this component and go when it closes, so mount it
- * fresh each time.
+ * is opened here, on this device; it and its password live only in this component, so mount it only while it is open.
  */
 export function ImportSheet({
 	open,

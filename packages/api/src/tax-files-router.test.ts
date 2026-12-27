@@ -214,6 +214,7 @@ describe("saving", () => {
 			{ ...file, fy: "FY2024-25" },
 			{ ...file, fy: `FY${START + 1}-${String(START + 2).slice(2)}` },
 			{ ...file, pan: "ABCPK" },
+			{ ...file, lines: [{ ...l, payerId: MUM }] },
 		];
 		for (const f of bad)
 			await expect(
@@ -301,6 +302,17 @@ describe("whose file it is", () => {
 		).toEqual([String(id), null]);
 	});
 
+	test("the owner's own PAN can't be given to someone else", async () => {
+		await client.taxFiles.save({ file: aisFile(), personId: null });
+		await expect(
+			client.people.add({ name: "Asha", relation: "parent", pan: PAN }),
+		).rejects.toMatchObject({ code: "CONFLICT" });
+		const id = await mum();
+		await expect(client.people.update({ id, pan: PAN })).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+	});
+
 	test("saved under the wrong person: not mine takes it back, and asks again", async () => {
 		await client.taxFiles.save({
 			file: aisFile({ tds: [alpha()] }),
@@ -351,6 +363,20 @@ describe("settling a difference", () => {
 		await client.taxFiles.ignore({ payerId, reason: "not_mine" });
 		await client.taxFiles.ignore({ payerId, reason: null });
 		expect(await status()).toBe("unmatched");
+	});
+
+	test("none of these: a wrong suggestion stays away, until it is asked about again", async () => {
+		await bond();
+		const payerId = await first();
+		const status = async () => (await official()).figures?.payers[0]?.status;
+		expect(await status()).toBe("suggested");
+		await client.taxFiles.link({ links: [{ payerId, holdingIds: [] }] });
+		expect(await status()).toBe("unmatched");
+		await client.taxFiles.save({ file: aisFile({ tds: [alpha()] }) });
+		expect(await status()).toBe("unmatched");
+		await client.taxFiles.ignore({ payerId, reason: "gone" });
+		await client.taxFiles.ignore({ payerId, reason: null });
+		expect(await status()).toBe("suggested");
 	});
 
 	test("only to a holding in that person's name", async () => {

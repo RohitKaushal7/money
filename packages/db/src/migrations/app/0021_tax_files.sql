@@ -36,6 +36,7 @@ CREATE TABLE `tax_payers` (
 	`tans` text NOT NULL,
 	`holding_ids` text DEFAULT '[]' NOT NULL,
 	`ignored` text,
+	`none` integer DEFAULT false NOT NULL,
 	`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
 	`updated_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL
 );
