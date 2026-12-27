@@ -3,8 +3,15 @@ import { Button } from "@money/ui/components/button";
 import { Select } from "@money/ui/components/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
+import { TaxForecastSection } from "@/components/tax/forecast";
 import { useMoney } from "@/lib/currency";
 import { orpc } from "@/utils/orpc";
 
@@ -69,6 +76,17 @@ function TaxPage() {
 	// The year list comes from the shared rules, not from `tax.compute`, which fails for a year without rules.
 	const [choices] = useState(() => taxFyChoices(currentFyLabel()));
 	const [fy, setFy] = useState(choices.initial);
+	const { holding } = Route.useSearch();
+	const navigate = Route.useNavigate();
+	const clearLink = useCallback(() => {
+		navigate({
+			search: (prev) => (prev.holding ? {} : prev),
+			replace: true,
+		});
+	}, [navigate]);
+	// The forecast is of today's holdings, so it belongs to this year only. Before its rules are added the page
+	// opens on last year's, which is then the latest there is.
+	const planning = fy === currentFyLabel() || fy === choices.initial;
 	return (
 		// The scroll padding keeps a focused field clear of the sticky result bar on a phone.
 		<main className="h-full overflow-y-auto max-md:scroll-pb-28">
@@ -79,11 +97,15 @@ function TaxPage() {
 							Tax
 						</h1>
 						<p className="text-muted-foreground max-md:text-sm">
-							Old vs new regime, capital gains, and deduction planning — per FY.
+							What your holdings cost in tax, and old vs new regime for each
+							year.
 						</p>
 					</div>
 					<FyPicker fy={fy} fys={choices.fys} onChange={setFy} />
 				</header>
+				{planning && (
+					<TaxForecastSection openId={holding} onClosed={clearLink} />
+				)}
 				<TaxForm key={fy} fy={fy} />
 			</div>
 		</main>
@@ -221,6 +243,15 @@ function TaxForm({ fy }: { fy: string }) {
 		});
 	}
 
+	// What the holdings would bring in over a full year, as an answer to "what do I type here?".
+	const isNow = fy === currentFyLabel();
+	const forecast = useQuery({
+		...orpc.tax.forecast.queryOptions({ input: {} }),
+		enabled: isNow,
+	});
+	const mine = isNow ? forecast.data?.people[0]?.taxable : undefined;
+	const fromHoldings = mine ? Math.round(mine) : null;
+
 	const c = compute.data;
 	const unusedLoss = c
 		? c.new.unusedLoss.shortTerm + c.new.unusedLoss.longTerm
@@ -261,9 +292,21 @@ function TaxForm({ fy }: { fy: string }) {
 								? ` · annualised ≈ ${money.fmtc(projected)}`
 								: ""}
 						</Hint>
+						{fromHoldings !== null &&
+							Math.round(draft.otherIncome) !== fromHoldings && (
+								<Hint>
+									From your holdings: {money.fmt(fromHoldings)} a full year{" "}
+									<button
+										type="button"
+										onClick={() => set("otherIncome", fromHoldings)}
+										className="relative cursor-pointer underline underline-offset-4 after:absolute after:-inset-3 hover:text-foreground"
+									>
+										Use it
+									</button>
+								</Hint>
+							)}
 					</Field>
 					<SubLabel>Capital gains</SubLabel>
-					<Hint>Enter a loss as a minus, e.g. -50000.</Hint>
 					<div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
 						<Field label="Equity STCG (20%)">
 							<Num
@@ -301,6 +344,7 @@ function TaxForm({ fy }: { fy: string }) {
 							/>
 						</Field>
 					</div>
+					<Hint>For a loss, put a minus in front, e.g. -50000.</Hint>
 				</Section>
 
 				{/* ── Deductions (old regime) ────────────────────── */}
