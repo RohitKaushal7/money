@@ -7,7 +7,9 @@ import {
 	KIND_SPECS,
 	nextRunAt,
 	type ReminderCard,
+	type ReminderTax,
 	resolvePrefs,
+	taxWindows,
 } from "./notifications";
 import type { Investment, RecurringExpense } from "./types";
 
@@ -41,6 +43,7 @@ const run = (
 		investments?: (Investment & { lastValuedOn?: string })[];
 		newestTxnDate?: string | null;
 		cards?: ReminderCard[];
+		tax?: ReminderTax;
 	},
 	prefs = {},
 ) =>
@@ -51,6 +54,7 @@ const run = (
 			investments: o.investments ?? [],
 			newestTxnDate: o.newestTxnDate ?? null,
 			cards: o.cards ?? [],
+			tax: o.tax,
 		},
 		prefs,
 	);
@@ -461,5 +465,183 @@ describe("cards", () => {
 				(r) => r.kind,
 			),
 		).toContain("card_bill_due");
+	});
+});
+
+describe("tax dates", () => {
+	const open = (today: string) => {
+		const w = taxWindows(today);
+		return [w.advance, w.gains, w.form121, w.filing];
+	};
+	test("each window opens and closes on its day", () => {
+		expect(open("2027-02-28")).toEqual([null, false, false, null]);
+		expect(open("2027-03-01")).toEqual([1, false, false, null]);
+		expect(open("2027-03-04")).toEqual([1, false, false, null]);
+		expect(open("2027-03-05")).toEqual([1, true, false, null]);
+		expect(open("2027-03-09")).toEqual([1, true, false, null]);
+		expect(open("2027-03-10")).toEqual([2, true, false, null]);
+		expect(open("2027-03-31")).toEqual([2, true, false, null]);
+		expect(open("2027-04-01")).toEqual([null, false, true, null]);
+		expect(open("2027-04-30")).toEqual([null, false, true, null]);
+		expect(open("2027-05-01")).toEqual([null, false, false, null]);
+		expect(open("2027-06-30")).toEqual([null, false, false, null]);
+		expect(open("2027-07-01")).toEqual([null, false, false, 1]);
+		expect(open("2027-07-23")).toEqual([null, false, false, 1]);
+		expect(open("2027-07-24")).toEqual([null, false, false, 2]);
+		expect(open("2027-07-31")).toEqual([null, false, false, 2]);
+		expect(open("2027-08-01")).toEqual([null, false, false, null]);
+	});
+
+	test("the other advance tax dates get none", () => {
+		for (const day of ["2026-06-15", "2026-09-15", "2026-12-15"])
+			expect(open(day)).toEqual([null, false, false, null]);
+	});
+
+	const advance = { fy: "FY2026-27", left: 48310, aisTo: "2026-12-31" };
+	const gains = { fy: "FY2026-27", exempt: 125000 };
+	const form121 = [
+		{ personId: "3", name: "Asha", holdings: ["Alpha FD", "Beta FD"] },
+	];
+	const filing = { fy: "FY2026-27", left: 27460, aisReady: true };
+	const all: ReminderTax = { advance, gains, form121, filing };
+
+	test("advance tax, and again as the last call", () => {
+		expect(run("2027-03-01", { tax: all })).toEqual([
+			{
+				kind: "tax_advance_due",
+				key: "tax_advance_due:FY2026-27:1",
+				lifecycle: "date",
+				title: "Advance tax is due by 15 March",
+				detail: undefined,
+				amountLabel: "₹48,310",
+				dueDate: "2027-03-15",
+				url: "/tax",
+			},
+		]);
+		const later = run("2027-03-15", { tax: { advance } })[0];
+		expect(later?.key).toBe("tax_advance_due:FY2026-27:2");
+		expect(later?.title).toBe("Advance tax is due by 15 March");
+		expect(run("2027-03-16", { tax: { advance } })[0]?.title).toBe(
+			"Advance tax was due on 15 March",
+		);
+	});
+
+	test("advance tax is only owed from 10,000", () => {
+		const left = (n: number) =>
+			run("2027-03-01", { tax: { advance: { ...advance, left: n } } });
+		expect(left(9999)).toEqual([]);
+		expect(left(10000)).toHaveLength(1);
+	});
+
+	test("an AIS that stops before the quarter's end is asked for again", () => {
+		const detail = (aisTo: string | null) =>
+			run("2027-03-01", { tax: { advance: { ...advance, aisTo } } })[0]?.detail;
+		expect(detail("2026-09-30")).toBe(
+			"Your AIS stops at 30 Sep. Import a newer one first.",
+		);
+		expect(detail("2026-12-31")).toBeUndefined();
+		expect(detail(null)).toBe(
+			"Import your AIS to see what's already deducted.",
+		);
+	});
+
+	test("gains to check, with the limit the rules give", () => {
+		const [r, ...rest] = run("2027-03-05", { tax: { gains } });
+		expect(rest).toEqual([]);
+		expect(r).toMatchObject({
+			key: "tax_gains_check:FY2026-27",
+			title: "Check your share and fund gains before 31 March",
+			detail:
+				"Up to ₹1.25 lakh of long-term gains is tax-free each year, and what's unused is lost.",
+			dueDate: "2027-03-31",
+			url: "/tax?tab=regime",
+		});
+		expect(r?.amountLabel).toBeUndefined();
+		expect(
+			run("2027-03-05", { tax: { gains: { ...gains, exempt: 200000 } } })[0]
+				?.detail,
+		).toStartWith("Up to ₹2 lakh of");
+	});
+
+	test("Form 121, one for each person", () => {
+		const r = run("2027-04-01", {
+			tax: {
+				form121: [
+					...form121,
+					{ personId: "4", name: "Ravi", holdings: ["A", "B", "C", "D", "E"] },
+				],
+			},
+		});
+		expect(r[0]).toMatchObject({
+			key: "tax_form_121:3:2027",
+			title: "Give Form 121 for Asha",
+			detail: "Alpha FD, Beta FD. It stops TDS for the new year.",
+			dueDate: "2027-04-30",
+			url: "/tax?tab=holdings&who=3",
+		});
+		expect(r[1]?.detail).toBe(
+			"A, B, C and 2 more. It stops TDS for the new year.",
+		);
+		expect(r[1]?.key).toBe("tax_form_121:4:2027");
+	});
+
+	test("filing: to pay, coming back, nothing, or not known yet", () => {
+		const f = (left: number | null, aisReady = true) =>
+			run("2027-07-01", { tax: { filing: { ...filing, left, aisReady } } })[0];
+		expect(f(27460)).toMatchObject({
+			key: "tax_filing_due:FY2026-27:1",
+			title: "File your return by 31 July",
+			amountLabel: "about ₹27,500 left to pay",
+			dueDate: "2027-07-31",
+			url: "/tax?fy=FY2026-27",
+		});
+		expect(f(-4210)?.amountLabel).toBe("about ₹4,200 should come back");
+		expect(f(-30)?.amountLabel).toBe("nothing left to pay");
+		expect(f(null, false)).toMatchObject({
+			detail: "Import the new AIS first.",
+			amountLabel: undefined,
+		});
+		// there is an AIS, only no figure to give
+		expect(f(null)?.detail).toBeUndefined();
+		expect(run("2027-07-24", { tax: { filing } })[0]?.key).toBe(
+			"tax_filing_due:FY2026-27:2",
+		);
+	});
+
+	test("nothing outside its window, and nothing without a reason", () => {
+		expect(run("2027-02-28", { tax: all })).toEqual([]);
+		expect(run("2027-05-01", { tax: all })).toEqual([]);
+		for (const day of ["2027-03-10", "2027-04-01", "2027-07-01"]) {
+			expect(run(day, {})).toEqual([]);
+			expect(run(day, { tax: {} })).toEqual([]);
+		}
+	});
+
+	test("each can be switched off, and the law sets the days", () => {
+		const kinds = [
+			["2027-03-10", "tax_advance_due"],
+			["2027-03-10", "tax_gains_check"],
+			["2027-04-01", "tax_form_121"],
+			["2027-07-01", "tax_filing_due"],
+		] as const;
+		for (const [day, kind] of kinds) {
+			const on = run(day, { tax: all }, { [kind]: { days: 90 } });
+			expect(on.map((r) => r.kind)).toContain(kind);
+			const off = run(day, { tax: all }, { [kind]: { enabled: false } });
+			expect(off.map((r) => r.kind)).not.toContain(kind);
+			expect(KIND_SPECS[kind]).toMatchObject({
+				defaultDays: null,
+				lifecycle: "date",
+			});
+			expect(resolvePrefs({ [kind]: { days: 9 } })[kind].days).toBe(0);
+		}
+	});
+
+	test("no title gives an amount away", () => {
+		for (const day of ["2027-03-10", "2027-03-16", "2027-04-01", "2027-07-01"])
+			for (const r of run(day, { tax: all }))
+				expect(r.title.replace(/\d+ (March|July)|Form 121/, "")).not.toMatch(
+					/[\d₹]/,
+				);
 	});
 });

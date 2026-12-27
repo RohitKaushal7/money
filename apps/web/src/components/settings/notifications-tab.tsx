@@ -290,6 +290,15 @@ function Reminders() {
 	const p = prefs.data;
 	if (!p) return null;
 	const kinds = Object.entries(p.kinds);
+	// The tax dates are fixed by law, so theirs are switches and nothing more.
+	const groups = [
+		{ of: kinds.filter(([, k]) => k.defaultDays !== null) },
+		{
+			label: "Tax",
+			footer: "These dates are fixed by law.",
+			of: kinds.filter(([, k]) => k.defaultDays === null),
+		},
+	];
 
 	return (
 		<>
@@ -303,30 +312,37 @@ function Reminders() {
 						disabled={setEnabled.isPending}
 					/>
 				</ListGroup>
-				<ListGroup>
-					{kinds.map(([kind, k]) => (
-						<div key={kind} className="flex flex-col">
-							<SwitchRow
-								on={k.enabled}
-								onToggle={() =>
-									setPrefs.mutate({ kind: kind as never, enabled: !k.enabled })
-								}
-								label={k.label}
-								hint={k.explain}
-								disabled={!p.enabled || setPrefs.isPending}
-							/>
-							<DaysField
-								disabled={!p.enabled || !k.enabled}
-								value={k.days}
-								defaultDays={k.defaultDays}
-								direction={k.direction}
-								onCommit={(days) =>
-									setPrefs.mutateAsync({ kind: kind as never, days })
-								}
-							/>
-						</div>
-					))}
-				</ListGroup>
+				{groups.map(({ label, footer, of }) => (
+					<ListGroup key={label ?? "all"} label={label} footer={footer}>
+						{of.map(([kind, k]) => (
+							<div key={kind} className="flex flex-col">
+								<SwitchRow
+									on={k.enabled}
+									onToggle={() =>
+										setPrefs.mutate({
+											kind: kind as never,
+											enabled: !k.enabled,
+										})
+									}
+									label={k.label}
+									hint={k.explain}
+									disabled={!p.enabled || setPrefs.isPending}
+								/>
+								{k.defaultDays !== null && (
+									<DaysField
+										disabled={!p.enabled || !k.enabled}
+										value={k.days}
+										defaultDays={k.defaultDays}
+										direction={k.direction}
+										onCommit={(days) =>
+											setPrefs.mutateAsync({ kind: kind as never, days })
+										}
+									/>
+								)}
+							</div>
+						))}
+					</ListGroup>
+				))}
 			</Section>
 
 			{p.unscheduled.length > 0 && (

@@ -20,13 +20,18 @@ export const NOTIFICATION_KINDS = [
 	"statement_import_due",
 	"card_bill_due",
 	"card_fee_due",
+	"tax_advance_due",
+	"tax_gains_check",
+	"tax_form_121",
+	"tax_filing_due",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface KindSpec {
 	kind: NotificationKind;
 	lifecycle: "date" | "fix";
-	defaultDays: number;
+	/** null = the dates are fixed by law, so there is nothing to set */
+	defaultDays: number | null;
 	/** `before` = N days ahead of a date; `after` = N days past a date */
 	direction: "before" | "after";
 	label: string;
@@ -91,6 +96,38 @@ export const KIND_SPECS: Record<NotificationKind, KindSpec> = {
 		label: "Card fee coming up",
 		explain: "A card is about to renew and charge its yearly fee.",
 	},
+	tax_advance_due: {
+		kind: "tax_advance_due",
+		lifecycle: "date",
+		defaultDays: null,
+		direction: "before",
+		label: "Advance tax",
+		explain: "On 1 and 10 March, when ₹10,000 or more is still to pay.",
+	},
+	tax_gains_check: {
+		kind: "tax_gains_check",
+		lifecycle: "date",
+		defaultDays: null,
+		direction: "before",
+		label: "Tax-free gains",
+		explain: "On 5 March, to use the year's limit on share and fund gains.",
+	},
+	tax_form_121: {
+		kind: "tax_form_121",
+		lifecycle: "date",
+		defaultDays: null,
+		direction: "before",
+		label: "Form 121",
+		explain: "On 1 April, for each person whose TDS it can stop.",
+	},
+	tax_filing_due: {
+		kind: "tax_filing_due",
+		lifecycle: "date",
+		defaultDays: null,
+		direction: "before",
+		label: "Filing your return",
+		explain: "On 1 and 24 July, until the year's return is imported.",
+	},
 };
 
 export type KindPrefs = Partial<
@@ -111,12 +148,15 @@ export function resolvePrefs(
 	>;
 	for (const kind of NOTIFICATION_KINDS) {
 		const o = p[kind];
+		const { defaultDays } = KIND_SPECS[kind];
 		out[kind] = {
 			enabled: o?.enabled ?? true,
 			days:
-				o?.days != null && Number.isFinite(o.days)
-					? clampDays(o.days)
-					: KIND_SPECS[kind].defaultDays,
+				defaultDays === null
+					? 0
+					: o?.days != null && Number.isFinite(o.days)
+						? clampDays(o.days)
+						: defaultDays,
 		};
 	}
 	return out;
@@ -141,6 +181,18 @@ export interface ReminderCard {
 	fee?: { amount: number; renewsOn: string; waiver?: string };
 }
 
+/** What the tax dates have to say; a part that has nothing to remind about is left out. */
+export interface ReminderTax {
+	/** `aisTo`: how far this year's AIS goes; null without one */
+	advance?: { fy: string; left: number; aisTo: string | null };
+	/** `exempt`: the year's tax-free limit on long-term share gains */
+	gains?: { fy: string; exempt: number };
+	/** people whose TDS the form can stop, and what cuts it */
+	form121?: { personId: string; name: string; holdings: string[] }[];
+	/** `left`: negative = a refund, null = can't be worked out; `aisReady`: an AIS with the whole year is imported */
+	filing?: { fy: string; left: number | null; aisReady: boolean };
+}
+
 export interface ReminderInputs {
 	/** IST YYYY-MM-DD */
 	today: string;
@@ -150,6 +202,7 @@ export interface ReminderInputs {
 	/** null = no analytics */
 	newestTxnDate: string | null;
 	cards: ReminderCard[];
+	tax?: ReminderTax;
 }
 
 const STALE_TYPES = new Set(["equity", "mutual_fund", "gold", "other"]);
@@ -206,6 +259,108 @@ export function hasScheduledReminder(
 	// an end date alone still drives the "ending" reminder
 	const end = toISODate(exp.endDate);
 	return end != null && end >= today;
+}
+
+/**
+ * Which tax reminders today falls to. 1 and 2 are the first word and the last call: separate reminders, so
+ * dismissing the first doesn't silence the second.
+ */
+export function taxWindows(today: string): {
+	advance: 1 | 2 | null;
+	gains: boolean;
+	form121: boolean;
+	filing: 1 | 2 | null;
+} {
+	const [, m, d] = today.split("-").map(Number) as [number, number, number];
+	return {
+		advance: m !== 3 ? null : d < 10 ? 1 : 2,
+		gains: m === 3 && d >= 5,
+		form121: m === 4,
+		filing: m !== 7 ? null : d < 24 ? 1 : 2,
+	};
+}
+
+/** Below this much left for the year, no advance tax is due. */
+const ADVANCE_TAX_FROM = 10_000;
+
+/** "A, B, C", or the first three and how many more */
+function nameUpToThree(names: string[]): string {
+	const more = names.length - 3;
+	return more > 0
+		? `${names.slice(0, 3).join(", ")} and ${more} more`
+		: names.join(", ");
+}
+
+/** What is left on filing, as the estimate it is. */
+function leftToFile(left: number): string {
+	const about = Math.round(left / 100) * 100;
+	if (about === 0) return "nothing left to pay";
+	const amount = formatAmount(Math.abs(about), "INR");
+	return about > 0
+		? `about ${amount} left to pay`
+		: `about ${amount} should come back`;
+}
+
+function taxReminders(today: string, tax: ReminderTax): Reminder[] {
+	const open = taxWindows(today);
+	const year = today.slice(0, 4);
+	const out: Reminder[] = [];
+	const { advance, gains, form121, filing } = tax;
+
+	if (open.advance && advance && advance.left >= ADVANCE_TAX_FROM) {
+		const due = `${year}-03-15`;
+		out.push({
+			kind: "tax_advance_due",
+			key: `tax_advance_due:${advance.fy}:${open.advance}`,
+			lifecycle: "date",
+			title:
+				today > due
+					? "Advance tax was due on 15 March"
+					: "Advance tax is due by 15 March",
+			detail:
+				advance.aisTo === null
+					? "Import your AIS to see what's already deducted."
+					: advance.aisTo < `${Number(year) - 1}-12-31`
+						? `Your AIS stops at ${shortDate(advance.aisTo)}. Import a newer one first.`
+						: undefined,
+			amountLabel: formatAmount(advance.left, "INR"),
+			dueDate: due,
+			url: "/tax",
+		});
+	}
+	if (open.gains && gains)
+		out.push({
+			kind: "tax_gains_check",
+			key: `tax_gains_check:${gains.fy}`,
+			lifecycle: "date",
+			title: "Check your share and fund gains before 31 March",
+			detail: `Up to ₹${gains.exempt / 1e5} lakh of long-term gains is tax-free each year, and what's unused is lost.`,
+			dueDate: `${year}-03-31`,
+			url: "/tax?tab=regime",
+		});
+	if (open.form121)
+		for (const p of form121 ?? [])
+			out.push({
+				kind: "tax_form_121",
+				key: `tax_form_121:${p.personId}:${year}`,
+				lifecycle: "date",
+				title: `Give Form 121 for ${p.name}`,
+				detail: `${nameUpToThree(p.holdings)}. It stops TDS for the new year.`,
+				dueDate: `${year}-04-30`,
+				url: `/tax?tab=holdings&who=${p.personId}`,
+			});
+	if (open.filing && filing)
+		out.push({
+			kind: "tax_filing_due",
+			key: `tax_filing_due:${filing.fy}:${open.filing}`,
+			lifecycle: "date",
+			title: "File your return by 31 July",
+			detail: filing.aisReady ? undefined : "Import the new AIS first.",
+			amountLabel: filing.left === null ? undefined : leftToFile(filing.left),
+			dueDate: `${year}-07-31`,
+			url: `/tax?fy=${filing.fy}`,
+		});
+	return out;
 }
 
 export function computeReminders(
@@ -370,6 +525,11 @@ export function computeReminders(
 			});
 		}
 	}
+
+	if (input.tax)
+		out.push(
+			...taxReminders(today, input.tax).filter((r) => cfg[r.kind].enabled),
+		);
 
 	return out
 		.map((r, i) => ({ r, i }))

@@ -78,7 +78,7 @@ export const notificationsRouter = {
 			{
 				enabled: boolean;
 				days: number;
-				defaultDays: number;
+				defaultDays: number | null;
 				lifecycle: "date" | "fix";
 				direction: "before" | "after";
 				label: string;
