@@ -94,8 +94,10 @@ export const recurringExpenses = sqliteTable("recurring_expenses", {
 	endDate: text("end_date"),
 	/** manual | seeded */
 	source: text("source").notNull().default("manual"),
-	/** what it is paid with, free text as the owner writes it: a card's name, "UPI AutoPay", "Auto-debit"… */
+	/** what it is paid with, free text as the owner writes it: "UPI AutoPay", "Auto-debit"… */
 	paidWith: text("paid_with"),
+	/** `cards.id` when that is one of the owner's cards, and then `paid_with` is null. No foreign key, as above. */
+	paidCardId: integer("paid_card_id"),
 	/** false = never send due/ending reminders for this expense */
 	remind: integer("remind", { mode: "boolean" }).default(true).notNull(),
 	notes: text("notes"),

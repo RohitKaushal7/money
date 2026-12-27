@@ -41,3 +41,4 @@ docker-compose.yml
 **/*.test.tsx
 packages/analytics/src/testing
 packages/api/src/testing
+packages/db/src/testing

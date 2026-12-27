@@ -20,6 +20,8 @@ export type RawRow = Record<string, unknown>;
 const ENTITY_TABLES: Record<McpEntity, string> = {
 	investments: "investments",
 	recurring_expenses: "recurring_expenses",
+	cards: "cards",
+	banks: "banks",
 };
 
 /**
