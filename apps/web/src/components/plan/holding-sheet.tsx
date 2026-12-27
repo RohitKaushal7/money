@@ -9,6 +9,7 @@ import {
 	isItemColor,
 	isMatured,
 	itemColor,
+	taxedAs,
 } from "@money/shared";
 import { Button } from "@money/ui/components/button";
 import { Input } from "@money/ui/components/input";
@@ -19,6 +20,7 @@ import { ArmedDelete } from "@/components/armed-delete";
 import { DateInput } from "@/components/date-input";
 import { suggestionsFrom } from "@/components/suggest-input";
 import { MoneyNative, useMoney } from "@/lib/currency";
+import { clubbingNote, usePeople } from "@/lib/people";
 import { usePlanPeriod } from "@/lib/period";
 import { orpc } from "@/utils/orpc";
 import {
@@ -35,8 +37,10 @@ import {
 	SelectRow,
 	Stats,
 	Swatches,
+	SwitchRow,
 	todayISO,
 } from "./item-sheet";
+import { PersonForm } from "./person-form";
 
 type IncomeClass = "income" | "growth";
 type Payout = "cash" | "accrue";
@@ -58,6 +62,16 @@ export interface InvestmentDraft {
 	notes: string | null;
 	/** a picked colour; `null` = dealt from the name */
 	color: ItemColor | null;
+	/** whose name it is in; `null` = the owner's */
+	ownerId: number | null;
+	taxFree: boolean;
+	countsInPlan: boolean;
+}
+
+/** What a new holding starts with, when it is added from someone's own section. */
+export interface HoldingDefaults {
+	ownerId?: string;
+	countsInPlan?: boolean;
 }
 
 export const TYPE_LABEL: Record<InvestmentType, string> = {
@@ -70,6 +84,17 @@ export const TYPE_LABEL: Record<InvestmentType, string> = {
 	mutual_fund: "Mutual fund",
 	gold: "Gold",
 	other: "Other",
+};
+
+/** Stands in for a holding that isn't saved yet where only its owner matters. */
+const NO_HOLDING: Investment = {
+	id: "",
+	name: "",
+	type: "other",
+	incomeClass: "income",
+	valuationSource: "manual",
+	isPassiveIncomeSource: false,
+	active: true,
 };
 
 /** Groups and platforms already in use, most-used first. */
@@ -106,9 +131,17 @@ interface State {
 	maturity: string | null;
 	notes: string;
 	color: ItemColor | null;
+	/** a person's id, or `ME` */
+	owner: string;
+	taxFree: boolean;
+	counts: boolean;
 }
 
-function stateOf(i?: Investment): State {
+/** The owner option for the app's own user, and the one that opens the form for a new person. */
+const ME = "me";
+const ADD_PERSON = "add";
+
+function stateOf(i?: Investment, defaults?: HoldingDefaults): State {
 	return {
 		cls: i?.incomeClass ?? "income",
 		payout: (i?.payout as Payout) ?? "cash",
@@ -131,6 +164,9 @@ function stateOf(i?: Investment): State {
 		maturity: i?.maturityDate ?? "",
 		notes: i?.notes ?? "",
 		color: isItemColor(i?.color) ? i.color : null,
+		owner: (i ? i.ownerId : defaults?.ownerId) ?? ME,
+		taxFree: i?.taxFree ?? false,
+		counts: (i ? i.countsInPlan : defaults?.countsInPlan) ?? true,
 	};
 }
 
@@ -146,6 +182,9 @@ function draftOf(
 		currency: s.currency,
 		notes: s.notes.trim() || null,
 		color: s.color,
+		ownerId: s.owner === ME ? null : Number(s.owner),
+		taxFree: s.taxFree,
+		countsInPlan: s.counts,
 	};
 	if (s.group.trim()) d.group = s.group.trim();
 	if (s.platform.trim()) d.platform = s.platform.trim();
@@ -181,6 +220,7 @@ type RowKey =
 export function HoldingSheet({
 	open,
 	initial,
+	defaults,
 	monthly,
 	expenses,
 	pending,
@@ -190,6 +230,7 @@ export function HoldingSheet({
 }: {
 	open: boolean;
 	initial?: Investment;
+	defaults?: HoldingDefaults;
 	monthly?: number;
 	expenses?: number;
 	pending?: boolean;
@@ -200,7 +241,7 @@ export function HoldingSheet({
 	const { enabled, fmt } = useMoney();
 	const { scale, suffix } = usePlanPeriod();
 	const today = todayISO();
-	const [base] = useState(() => stateOf(initial));
+	const [base] = useState(() => stateOf(initial, defaults));
 	const [s, setS] = useState(base);
 	const set = <K extends keyof State>(k: K, v: State[K]) =>
 		setS((p) => ({ ...p, [k]: v }));
@@ -209,6 +250,8 @@ export function HoldingSheet({
 	);
 	const toggle = (k: RowKey) => setOpenRow((o) => (o === k ? null : k));
 	const suggestions = useHoldingSuggestions();
+	const { people, nameOf } = usePeople();
+	const [addingPerson, setAddingPerson] = useState(false);
 
 	const hadMonthly = initial?.expectedMonthlyInterest != null;
 	const draft = draftOf(s, !!initial, hadMonthly);
@@ -229,6 +272,13 @@ export function HoldingSheet({
 				? "One of the figures isn't a number"
 				: undefined;
 
+	const ownerId = s.owner === ME ? undefined : s.owner;
+	const clubbed =
+		ownerId != null &&
+		taxedAs(
+			{ ...(initial ?? NO_HOLDING), ownerId, countsInPlan: s.counts },
+			people,
+		) === null;
 	const accent = itemVar(itemColor(s.name, s.color));
 	const multiCurrency = enabled.length > 1;
 	const valueNum = s.value !== "" ? Number(s.value) : null;
@@ -451,6 +501,62 @@ export function HoldingSheet({
 					</div>
 				</Row>
 			</Group>
+
+			<div className="flex flex-col gap-1.5">
+				<Group title="Tax and ownership">
+					<SelectRow
+						label="In whose name"
+						value={addingPerson ? ADD_PERSON : s.owner}
+						onChange={(v) => {
+							setAddingPerson(v === ADD_PERSON);
+							if (v !== ADD_PERSON) set("owner", v);
+						}}
+						options={[
+							{ value: ME, label: "Me" },
+							...people.map((p) => ({ value: p.id, label: p.name })),
+							// one who was removed is still this holding's owner until another is picked
+							...(ownerId && !people.some((p) => p.id === ownerId)
+								? [{ value: ownerId, label: nameOf(ownerId) ?? "…" }]
+								: []),
+							{ value: ADD_PERSON, label: "Add someone…" },
+						]}
+					/>
+					{s.cls === "income" && (
+						<SwitchRow
+							label="Tax-free"
+							note="Its interest isn't taxed, e.g. PPF"
+							checked={s.taxFree}
+							onChange={(v) => set("taxFree", v)}
+							accent={accent}
+						/>
+					)}
+					<SwitchRow
+						label="Counts in my plan"
+						note={
+							s.counts
+								? undefined
+								: "Left out of your net worth, wealth and coverage"
+						}
+						checked={s.counts}
+						onChange={(v) => set("counts", v)}
+						accent={accent}
+					/>
+				</Group>
+				{clubbed && (
+					<p className="px-3 text-muted-foreground text-xs">
+						{clubbingNote(people.find((p) => p.id === ownerId)?.relation)}
+					</p>
+				)}
+				{addingPerson && (
+					<PersonForm
+						onSaved={(p) => {
+							set("owner", p.id);
+							setAddingPerson(false);
+						}}
+						onCancel={() => setAddingPerson(false)}
+					/>
+				)}
+			</div>
 
 			<Group title="Details">
 				<SelectRow

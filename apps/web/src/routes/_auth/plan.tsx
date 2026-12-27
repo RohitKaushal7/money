@@ -4,6 +4,7 @@ import {
 	daysUntil,
 	formatDate,
 	type Investment,
+	isCounted,
 	isExpired,
 	isMatured,
 	monthlyAmount,
@@ -12,6 +13,7 @@ import {
 	toISODate,
 } from "@money/shared";
 import { hasScheduledReminder } from "@money/shared/notifications";
+import { Select } from "@money/ui/components/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -32,12 +34,14 @@ import { TaxModeChip } from "@/components/tax-mode-chip";
 import { MoneyNative, useMoney } from "@/lib/currency";
 import { formatRate } from "@/lib/format";
 import { haptics } from "@/lib/haptics";
+import { filterRollups, type OwnerFilter, ownersIn } from "@/lib/holding-owner";
 import {
 	type HoldingSort,
 	soonestMaturing,
 	sortRollups,
 } from "@/lib/holding-sort";
 import { useIsDesktop } from "@/lib/media";
+import { usePeople } from "@/lib/people";
 import { usePlanPeriod } from "@/lib/period";
 import { platformLabel, platformsOf } from "@/lib/platforms";
 import { usePreference } from "@/lib/preferences";
@@ -199,7 +203,16 @@ function PlanPage() {
 	const expenseFound =
 		expense != null && (recurring.data ?? []).some((e) => e.id === expense);
 	const holdingFound =
-		holding != null && (investments.data ?? []).some((i) => i.id === holding);
+		holding != null &&
+		(investments.data ?? []).some((i) => i.id === holding && isCounted(i));
+	// Someone else's own money isn't on this page: Tax lists it.
+	const holdingElsewhere =
+		holding != null &&
+		(investments.data ?? []).some((i) => i.id === holding && !isCounted(i));
+	useEffect(() => {
+		if (holdingElsewhere && holding)
+			navigate({ to: "/tax", search: { holding }, replace: true });
+	}, [holdingElsewhere, holding, navigate]);
 	// a phone shows one column at a time — switch to the one the link points into
 	useEffect(() => {
 		if (expenseFound) setTab("outgoing");
@@ -212,7 +225,10 @@ function PlanPage() {
 	const expenseGone =
 		expense != null && recurring.data != null && !expenseFound;
 	const holdingGone =
-		holding != null && investments.data != null && !holdingFound;
+		holding != null &&
+		investments.data != null &&
+		!holdingFound &&
+		!holdingElsewhere;
 	useEffect(() => {
 		if (expenseGone || holdingGone) navigate({ search: {}, replace: true });
 	}, [expenseGone, holdingGone, navigate]);
@@ -672,7 +688,8 @@ function MaturityAlerts({
 		);
 
 	const today = todayISO();
-	const all = invs.data ?? [];
+	// Someone else's own money matures on their page, under Tax.
+	const all = (invs.data ?? []).filter(isCounted);
 	const matured = all.filter((inv) => isMatured(inv, today));
 	const soon = all
 		.filter((inv) => {
@@ -912,6 +929,30 @@ function IncomingColumn({
 	const editingInv = sheet.id
 		? (stored.data ?? []).find((i) => i.id === sheet.id)
 		: undefined;
+	const { fmt } = useMoney();
+	const { scale, suffix } = usePlanPeriod();
+	const { nameOf } = usePeople();
+	const [owner, setOwner] = useState<OwnerFilter>("all");
+	const owners = ownersIn(rollups);
+	// the last holding of whoever was picked may have moved to someone else
+	const shownOwner = owner === "me" || owners.includes(owner) ? owner : "all";
+	const shown = filterRollups(rollups, owners.length > 0 ? shownOwner : "all");
+	const shownTotal =
+		shown === rollups ? total : shown.reduce((sum, r) => sum + r.monthly, 0);
+	const ownerSelect = (className: string) =>
+		owners.length > 0 && (
+			<Select
+				value={shownOwner}
+				onValueChange={setOwner}
+				options={[
+					{ value: "all", label: "Everyone's" },
+					{ value: "me", label: "Mine" },
+					...owners.map((id) => ({ value: id, label: nameOf(id) ?? "…" })),
+				]}
+				aria-label="Whose holdings"
+				className={className}
+			/>
+		);
 	const editingMonthly = rollups
 		.flatMap((r) => r.members)
 		.find((m) => m.id === sheet.id)?.monthly;
@@ -920,19 +961,22 @@ function IncomingColumn({
 		<section className="flex flex-col">
 			{desktop ? (
 				<>
-					<ColHeader tone={IN} label="Incoming" total={total} />
-					<div className="flex py-1.5">
+					<ColHeader tone={IN} label="Incoming" total={shownTotal} />
+					<div className="flex items-center gap-2 py-1.5">
 						<SortButton
 							options={HOLDING_SORTS}
 							value={sort}
 							onChange={setSort}
 						/>
+						{ownerSelect(
+							"h-7 w-auto max-w-40 rounded-md border-0 px-2 text-muted-foreground dark:bg-transparent",
+						)}
 					</div>
 				</>
 			) : (
 				<PhoneListBar
 					caption={countLabel(
-						rollups.reduce((n, r) => n + r.members.length, 0),
+						shown.reduce((n, r) => n + r.members.length, 0),
 						"holding",
 					)}
 					addLabel="Add holding"
@@ -946,13 +990,25 @@ function IncomingColumn({
 					/>
 				</PhoneListBar>
 			)}
+			{!desktop && owners.length > 0 && (
+				<div className="flex items-center justify-between gap-3 pb-2">
+					{ownerSelect("h-11 w-auto max-w-52 rounded-full px-3.5 text-sm")}
+					{shownOwner !== "all" && (
+						<span className="tnum text-sm" style={{ color: IN }}>
+							{fmt(scale(shownTotal))}
+							<span className="text-muted-foreground text-xs"> {suffix}</span>
+						</span>
+					)}
+				</div>
+			)}
 			<ul className="flex flex-col">
 				{rollups.length === 0 && <Empty>No holdings yet.</Empty>}
-				{sortRollups(rollups, sort).map((r) =>
+				{sortRollups(shown, sort).map((r) =>
 					r.group ? (
 						<GroupRow
 							key={`g:${r.group}`}
 							rollup={r}
+							nameOf={nameOf}
 							pct={(r.monthly / max) * 100}
 							byMaturity={sort === "maturity"}
 							onEdit={sheet.show}
@@ -961,6 +1017,7 @@ function IncomingColumn({
 						<StandaloneRow
 							key={r.members[0]?.id ?? r.name}
 							rollup={r}
+							owner={nameOf(r.members[0]?.ownerId)}
 							pct={(r.monthly / max) * 100}
 							onEdit={() => r.members[0] && sheet.show(r.members[0].id)}
 						/>
@@ -1001,10 +1058,13 @@ function IncomingColumn({
 
 function StandaloneRow({
 	rollup,
+	owner,
 	pct,
 	onEdit,
 }: {
 	rollup: Rollup;
+	/** whose name it is in, when that isn't the app's owner */
+	owner: string | null;
 	pct: number;
 	onEdit: () => void;
 }) {
@@ -1025,6 +1085,7 @@ function StandaloneRow({
 					<span className="block truncate font-medium">{rollup.name}</span>
 					<span className="flex items-center gap-2 text-muted-foreground text-xs">
 						<span className="truncate">
+							{owner ? `${owner} · ` : ""}
 							{rollup.incomeClass === "growth" ? "growth" : "income"}
 							{rollup.rate != null ? ` · ${formatRate(rollup.rate)}` : ""}
 							{withPlatform(
@@ -1042,11 +1103,13 @@ function StandaloneRow({
 
 function GroupRow({
 	rollup,
+	nameOf,
 	pct,
 	byMaturity,
 	onEdit,
 }: {
 	rollup: Rollup;
+	nameOf: (id: string | undefined) => string | null;
 	pct: number;
 	/** the list is a timeline: show the soonest maturity inside, which is what placed the group here */
 	byMaturity: boolean;
@@ -1092,6 +1155,7 @@ function GroupRow({
 						<MemberRow
 							key={m.id}
 							inv={m}
+							owner={nameOf(m.ownerId)}
 							showPlatform={platforms.length > 1}
 							onEdit={() => onEdit(m.id)}
 						/>
@@ -1104,10 +1168,13 @@ function GroupRow({
 
 function MemberRow({
 	inv,
+	owner,
 	showPlatform,
 	onEdit,
 }: {
 	inv: Member;
+	/** whose name it is in, when that isn't the app's owner */
+	owner: string | null;
 	/** only where the group mixes platforms — otherwise the group's own line already says it */
 	showPlatform: boolean;
 	onEdit: () => void;
@@ -1128,6 +1195,7 @@ function MemberRow({
 					<span className="block truncate text-sm">{inv.name}</span>
 					<span className="flex items-center gap-2 text-muted-foreground text-xs">
 						<span className="max-md:truncate">
+							{owner ? `${owner} · ` : ""}
 							{fmt(inv.currentValue ?? 0)}
 							{inv.annualRate != null ? ` · ${formatRate(inv.annualRate)}` : ""}
 							{showPlatform ? withPlatform(inv.platform) : ""}

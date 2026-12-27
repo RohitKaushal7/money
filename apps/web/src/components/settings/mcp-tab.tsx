@@ -27,6 +27,7 @@ import {
 	mcpSetup,
 	mcpUrl,
 } from "@/lib/mcp-connect";
+import { usePeople } from "@/lib/people";
 import { orpc } from "@/utils/orpc";
 
 export function McpTab() {
@@ -381,6 +382,9 @@ const PROCEDURE_WORDS: Record<string, string> = {
 	"plan.addRecurring": "Added a recurring expense",
 	"plan.updateRecurring": "Edited a recurring expense",
 	"plan.deleteRecurring": "Deleted a recurring expense",
+	"people.add": "Added a person",
+	"people.update": "Edited a person",
+	"people.remove": "Removed a person",
 	"changes.undo": "Undid a change",
 	"networth.logToday": "Logged today's net worth",
 	"networth.add": "Added a net-worth entry",
@@ -428,6 +432,9 @@ const FIELD_LABEL: Record<string, string> = {
 	category: "Category",
 	amount: "Amount",
 	cadence: "Cadence",
+	owner_id: "In whose name",
+	tax_free: "Tax-free",
+	counts_in_plan: "Counts in my plan",
 };
 
 const MONEY_FIELDS = new Set([
@@ -436,7 +443,12 @@ const MONEY_FIELDS = new Set([
 	"expected_monthly_interest",
 	"amount",
 ]);
-const BOOLEAN_FIELDS = new Set(["active", "is_passive_income_source"]);
+const BOOLEAN_FIELDS = new Set([
+	"active",
+	"is_passive_income_source",
+	"tax_free",
+	"counts_in_plan",
+]);
 const SKIPPED_FIELDS = new Set(["updated_at", "created_at"]);
 
 type Row = Record<string, unknown>;
@@ -453,7 +465,10 @@ function ChangedFields({ before, after }: { before: unknown; after: unknown }) {
 	const a = isRow(after) ? after : {};
 	const currency = String(a.currency ?? b.currency ?? "INR");
 
+	const { nameOf } = usePeople();
 	const show = (key: string, v: unknown): string => {
+		if (key === "owner_id")
+			return v == null ? "Me" : (nameOf(String(v)) ?? "…");
 		if (v == null || v === "") return "—";
 		if (key === "annual_rate" && typeof v === "number") return formatRate(v);
 		if (MONEY_FIELDS.has(key) && typeof v === "number")

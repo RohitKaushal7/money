@@ -8,7 +8,18 @@ import { toast } from "sonner";
 import { useMoney } from "@/lib/currency";
 import { orpc } from "@/utils/orpc";
 
-export const Route = createFileRoute("/_auth/tax")({ component: TaxPage });
+export const Route = createFileRoute("/_auth/tax")({
+	// `?holding=<id>` comes from a reminder about money that isn't in the plan, so isn't on the Plan page.
+	validateSearch: (search: Record<string, unknown>): { holding?: string } => {
+		const id = search.holding;
+		return typeof id === "string" && id !== ""
+			? { holding: id }
+			: typeof id === "number"
+				? { holding: String(id) }
+				: {};
+	},
+	component: TaxPage,
+});
 
 /** The client's current Indian FY label, e.g. "FY2026-27". */
 function currentFyLabel(): string {
