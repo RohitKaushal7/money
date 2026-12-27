@@ -1,6 +1,7 @@
 # 0010 — Single-user for now; scaffold naming reconciliation; deferrals
 
-- **Status:** Accepted
+- **Status:** Accepted; D1 amended by [0019](0019-holdings-have-a-taxpayer.md) (a holding can be in another person's
+  name; the app still has one user)
 - **Date:** 2026-07-18
 
 ## Context

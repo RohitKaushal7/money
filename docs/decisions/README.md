@@ -24,6 +24,7 @@ note (see 0011, revised 2026-07-19 before the KPI shipped).
 | [0016](0016-runway-model.md) | Runway is modelled (return and inflation), not divided |
 | [0017](0017-claude-mcp-access.md) | Claude access: MCP endpoint inside the API, personal access tokens, sandboxed read-only SQL, OAuth deferred |
 | [0018](0018-recurring-payment-history.md) | Recurring payment history: an owner-kept ledger laid over the schedule; a new price applies from now on |
+| [0019](0019-holdings-have-a-taxpayer.md) | Holdings have a taxpayer: other people as labels, not users; tax-free and counts-in-plan per holding; full-year tax forecast — *amends 0010 D1* |
 
 These ADRs are the durable design record — the *why* behind every hard rule in `CLAUDE.md`. See
 `docs/roadmap.md` for phasing.

@@ -54,6 +54,7 @@ data/raw/           immutable raw statement exports (gitignored)
    migrations (`bun run db:generate` → `db:migrate`).
 7. **Single user.** (ADR-0010) No `owner_id`/`household_id` columns; public signup disabled. Don't add a
    user dimension speculatively.
+   A person in `people` is a taxpayer label on a holding (ADR-0019), not a user; nothing else gets an owner.
 8. **The domain/business schema is intentionally NOT designed yet.** (ADR-0010 / D5) DuckDB business
    tables, Drizzle business tables, domain types, and the category taxonomy come from a dedicated
    feature-brainstorming → schema session. Do not invent them ad hoc.
